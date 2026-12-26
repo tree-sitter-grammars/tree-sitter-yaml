@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "tree_sitter/array.h"
 #include "tree_sitter/parser.h"
 
@@ -146,18 +148,18 @@ typedef enum {
 #endif
 
 typedef struct {
-    int16_t row;
+    int32_t row;
     int16_t col;
-    int16_t blk_imp_row;
+    int32_t blk_imp_row;
     int16_t blk_imp_col;
     int16_t blk_imp_tab;
     Array(int16_t) ind_typ_stk;
     Array(int16_t) ind_len_stk;
 
     // temp
-    int16_t end_row;
+    int32_t end_row;
     int16_t end_col;
-    int16_t cur_row;
+    int32_t cur_row;
     int16_t cur_col;
     int32_t cur_chr;
     int8_t sch_stt;
@@ -166,24 +168,26 @@ typedef struct {
 
 static unsigned serialize(Scanner *scanner, char *buffer) {
     size_t size = 0;
-    *(int16_t *)&buffer[size] = scanner->row;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->col;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_row;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_col;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_tab;
-    size += sizeof(int16_t);
+    memcpy(&buffer[size], &scanner->row, sizeof(scanner->row));
+    size += sizeof(scanner->row);
+    memcpy(&buffer[size], &scanner->blk_imp_row, sizeof(scanner->blk_imp_row));
+    size += sizeof(scanner->blk_imp_row);
+    memcpy(&buffer[size], &scanner->col, sizeof(scanner->col));
+    size += sizeof(scanner->col);
+    memcpy(&buffer[size], &scanner->blk_imp_col, sizeof(scanner->blk_imp_col));
+    size += sizeof(scanner->blk_imp_col);
+    memcpy(&buffer[size], &scanner->blk_imp_tab, sizeof(scanner->blk_imp_tab));
+    size += sizeof(scanner->blk_imp_tab);
     int16_t *typ_itr = scanner->ind_typ_stk.contents + 1;
     int16_t *typ_end = scanner->ind_typ_stk.contents + scanner->ind_typ_stk.size;
     int16_t *len_itr = scanner->ind_len_stk.contents + 1;
-    for (; typ_itr != typ_end && size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE; ++typ_itr, ++len_itr) {
-        *(int16_t *)&buffer[size] = *typ_itr;
-        size += sizeof(int16_t);
-        *(int16_t *)&buffer[size] = *len_itr;
-        size += sizeof(int16_t);
+    const size_t pair_size = sizeof(int8_t) + sizeof(int16_t);
+    for (; typ_itr != typ_end && size + pair_size <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE; ++typ_itr, ++len_itr) {
+        int8_t typ = (int8_t)*typ_itr;
+        memcpy(&buffer[size], &typ, sizeof(typ));
+        size += sizeof(typ);
+        memcpy(&buffer[size], len_itr, sizeof(*len_itr));
+        size += sizeof(*len_itr);
     }
     return size;
 }
@@ -200,21 +204,25 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
     array_push(&scanner->ind_len_stk, -1);
     if (length > 0) {
         size_t size = 0;
-        scanner->row = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->col = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->blk_imp_row = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->blk_imp_col = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->blk_imp_tab = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
+        memcpy(&scanner->row, &buffer[size], sizeof(scanner->row));
+        size += sizeof(scanner->row);
+        memcpy(&scanner->blk_imp_row, &buffer[size], sizeof(scanner->blk_imp_row));
+        size += sizeof(scanner->blk_imp_row);
+        memcpy(&scanner->col, &buffer[size], sizeof(scanner->col));
+        size += sizeof(scanner->col);
+        memcpy(&scanner->blk_imp_col, &buffer[size], sizeof(scanner->blk_imp_col));
+        size += sizeof(scanner->blk_imp_col);
+        memcpy(&scanner->blk_imp_tab, &buffer[size], sizeof(scanner->blk_imp_tab));
+        size += sizeof(scanner->blk_imp_tab);
         while (size < length) {
-            array_push(&scanner->ind_typ_stk, *(int16_t *)&buffer[size]);
-            size += sizeof(int16_t);
-            array_push(&scanner->ind_len_stk, *(int16_t *)&buffer[size]);
-            size += sizeof(int16_t);
+            int8_t typ = 0;
+            int16_t len = 0;
+            memcpy(&typ, &buffer[size], sizeof(typ));
+            size += sizeof(typ);
+            memcpy(&len, &buffer[size], sizeof(len));
+            size += sizeof(len);
+            array_push(&scanner->ind_typ_stk, (int16_t)typ);
+            array_push(&scanner->ind_len_stk, len);
         }
         assert(size == length);
     }
@@ -887,7 +895,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         return false;
     }
 
-    int16_t bgn_row = scanner->cur_row;
+    int32_t bgn_row = scanner->cur_row;
     int16_t bgn_col = scanner->cur_col;
     int32_t bgn_chr = lexer->lookahead;
 
