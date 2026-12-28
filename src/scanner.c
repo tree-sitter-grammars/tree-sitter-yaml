@@ -851,7 +851,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             leading_spaces = 0;
             skp_nwl(scanner, lexer);
         } else if (allow_comment && lexer->lookahead == '#') {
-            if (in_blk_str && valid_symbols[BL] && scanner->cur_col <= cur_ind) {
+            if (in_blk_str && valid_symbols[BL] && scanner->cur_row != scanner->row && scanner->cur_col <= cur_ind) {
                 POP_IND();
                 RET_SYM(BL);
             }
