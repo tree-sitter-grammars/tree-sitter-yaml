@@ -718,14 +718,14 @@ static bool scn_blk_str_bgn(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
         }
         if (lexer->lookahead == '#') {
             adv(scanner, lexer);
-            while (!is_nwl(lexer->lookahead) && lexer->lookahead != 0) {
+            while (!is_nwl(lexer->lookahead) && !lexer->eof(lexer)) {
                 adv(scanner, lexer);
             }
         }
         if (is_nwl(lexer->lookahead)) {
             adv_nwl(scanner, lexer);
         }
-        while (lexer->lookahead != 0) {
+        while (!lexer->eof(lexer)) {
             if (lexer->lookahead == ' ') {
                 adv(scanner, lexer);
             } else if (is_nwl(lexer->lookahead)) {
@@ -858,7 +858,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                     ? scanner->cur_row == scanner->row
                     : scanner->cur_col == 0 || scanner->cur_row != scanner->row || scanner->cur_col > scanner->col) {
                 adv(scanner, lexer);
-                while (!is_nwl(lexer->lookahead) && lexer->lookahead != 0) {
+                while (!is_nwl(lexer->lookahead) && !lexer->eof(lexer)) {
                     adv(scanner, lexer);
                 }
                 mrk_end(scanner, lexer);
@@ -871,7 +871,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         }
     }
 
-    if (lexer->lookahead == 0) {
+    if (lexer->eof(lexer)) {
         if (valid_symbols[BL]) {
             mrk_end(scanner, lexer);
             POP_IND();
@@ -1355,7 +1355,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                     break;
                 }
             }
-            if (lexer->lookahead == 0 || !is_nwl(lexer->lookahead)) {
+            if (!is_nwl(lexer->lookahead)) {
                 break;
             }
             for (;;) {
@@ -1367,7 +1367,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                     break;
                 }
             }
-            if (lexer->lookahead == 0 || scanner->cur_col <= cur_ind) {
+            if (lexer->eof(lexer) || scanner->cur_col <= cur_ind) {
                 break;
             }
             if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
