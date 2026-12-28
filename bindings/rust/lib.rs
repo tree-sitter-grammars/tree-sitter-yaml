@@ -66,6 +66,12 @@ mod tests {
     }
 
     #[test]
+    fn test_block_scalar_crlf() {
+        let tree = parse("a: |\r\n    foo\r\n  # comment\r\nb: 1\r\n");
+        assert!(tree.root_node().to_sexp().contains("(comment)"));
+    }
+
+    #[test]
     fn test_long_lines() {
         // a comment right where a 16-bit column would overflow
         for length in 32_755..32_775 {
