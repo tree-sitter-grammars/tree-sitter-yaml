@@ -371,6 +371,10 @@
         }
       ]
     },
+    "_noncharacter": {
+      "type": "PATTERN",
+      "value": "\\uFFFF"
+    },
     "_bgn_imp_doc": {
       "type": "CHOICE",
       "members": [
@@ -6509,6 +6513,10 @@
     {
       "type": "SYMBOL",
       "name": "comment"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_noncharacter"
     }
   ],
   "conflicts": [

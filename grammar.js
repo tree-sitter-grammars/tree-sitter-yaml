@@ -71,7 +71,7 @@ const yaml = grammar({
   ],
 
 
-  extras: $ => [$.comment],
+  extras: $ => [$.comment, $._noncharacter],
 
   conflicts: $ => [
     [$._r_prp, $._r_sgl_prp],
@@ -179,6 +179,11 @@ const yaml = grammar({
     _doc_w_bgn_wo_end: $ => $._exp_doc,
     _doc_wo_bgn_w_end: $ => choice($._drs_doc_end, $._imp_doc_end),
     _doc_wo_bgn_wo_end: $ => choice($._drs_doc, $._imp_doc),
+
+    // All real tokens are external. Without at least one internal token, the
+    // generated lexer accepts the end of input everywhere, so that any error
+    // discards the rest of the file. U+FFFF never occurs in valid YAML.
+    _noncharacter: _ => /\uFFFF/,
 
     // document
 
@@ -708,6 +713,7 @@ function recursive_alias(rule, alias_map, checklist) {
         return {type: 'ALIAS', content: rule, named: /[a-z]/i.test(alias), value: alias};
       }
     case 'BLANK':
+    case 'PATTERN':
     case 'ALIAS':
       return rule;
     default:

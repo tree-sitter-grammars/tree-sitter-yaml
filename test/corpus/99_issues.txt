@@ -20,3 +20,66 @@ c"
             (double_quote_scalar
               (escape_sequence)
               (escape_sequence))))))))
+
+=========================
+Error recovery (#12, #14)
+=========================
+
+a: 1
+b: @bad
+c:
+  - x: "y" z
+  - ok
+---
+d: 2
+
+---
+
+(stream
+  (document
+    (block_node
+      (block_mapping
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (plain_scalar
+              (integer_scalar))))
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar))))
+        (ERROR
+          (UNEXPECTED ' '))
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (block_node
+            (block_sequence
+              (block_sequence_item
+                (block_node
+                  (block_mapping
+                    (block_mapping_pair
+                      key: (flow_node
+                        (plain_scalar
+                          (string_scalar)))
+                      value: (flow_node
+                        (double_quote_scalar)))
+                    (ERROR
+                      (UNEXPECTED ' ')))))
+              (block_sequence_item
+                (flow_node
+                  (plain_scalar
+                    (string_scalar))))))))))
+  (document
+    (block_node
+      (block_mapping
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (plain_scalar
+              (integer_scalar))))))))

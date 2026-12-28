@@ -829,8 +829,11 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     init(scanner);
     mrk_end(scanner, lexer);
 
-    bool allow_comment = !(valid_symbols[R_DQT_STR_CTN] || valid_symbols[BR_DQT_STR_CTN] ||
-                           valid_symbols[R_SQT_STR_CTN] || valid_symbols[BR_SQT_STR_CTN]);
+    // during error recovery, all symbols are valid
+    bool in_err_rec = valid_symbols[ERR_REC];
+    bool in_blk_str = valid_symbols[BR_BLK_STR_CTN] && !in_err_rec;
+    bool allow_comment = in_err_rec || !(valid_symbols[R_DQT_STR_CTN] || valid_symbols[BR_DQT_STR_CTN] ||
+                                         valid_symbols[R_SQT_STR_CTN] || valid_symbols[BR_SQT_STR_CTN]);
     int16_t *ind_ptr = scanner->ind_len_stk.contents + scanner->ind_len_stk.size - 1;
     int16_t *ind_end = scanner->ind_len_stk.contents - 1;
     int16_t cur_ind = *ind_ptr--;
@@ -854,11 +857,11 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             leading_spaces = 0;
             skp_nwl(scanner, lexer);
         } else if (allow_comment && lexer->lookahead == '#') {
-            if (valid_symbols[BR_BLK_STR_CTN] && valid_symbols[BL] && scanner->cur_col <= cur_ind) {
+            if (in_blk_str && valid_symbols[BL] && scanner->cur_col <= cur_ind) {
                 POP_IND();
                 RET_SYM(BL);
             }
-            if (valid_symbols[BR_BLK_STR_CTN]
+            if (in_blk_str
                     ? scanner->cur_row == scanner->row
                     : scanner->cur_col == 0 || scanner->cur_row != scanner->row || scanner->cur_col > scanner->col) {
                 adv(scanner, lexer);
@@ -906,37 +909,44 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     bool is_b = has_nwl && leading_spaces == cur_ind && !has_tab_ind;
     bool is_s = bgn_col == 0;
 
-    if (valid_symbols[R_DIR_YML_VER] && is_r) {
-        return scn_dir_yml_ver(scanner, lexer, R_DIR_YML_VER);
-    }
-    if (valid_symbols[R_DIR_TAG_HDL] && is_r) {
-        return scn_dir_tag_hdl(scanner, lexer, R_DIR_TAG_HDL);
-    }
-    if (valid_symbols[R_DIR_TAG_PFX] && is_r) {
-        return scn_dir_tag_pfx(scanner, lexer, R_DIR_TAG_PFX);
-    }
-    if (valid_symbols[R_DIR_RSV_PRM] && is_r) {
-        return scn_dir_rsv_prm(scanner, lexer, R_DIR_RSV_PRM);
-    }
-    if (valid_symbols[BR_BLK_STR_CTN] && is_br && scn_blk_str_cnt(scanner, lexer, BR_BLK_STR_CTN)) {
-        return true;
-    }
+    if (in_err_rec) {
+        // skip the rest of the line and resynchronize at the start of the next one
+        if (is_r) {
+            return false;
+        }
+    } else {
+        if (valid_symbols[R_DIR_YML_VER] && is_r) {
+            return scn_dir_yml_ver(scanner, lexer, R_DIR_YML_VER);
+        }
+        if (valid_symbols[R_DIR_TAG_HDL] && is_r) {
+            return scn_dir_tag_hdl(scanner, lexer, R_DIR_TAG_HDL);
+        }
+        if (valid_symbols[R_DIR_TAG_PFX] && is_r) {
+            return scn_dir_tag_pfx(scanner, lexer, R_DIR_TAG_PFX);
+        }
+        if (valid_symbols[R_DIR_RSV_PRM] && is_r) {
+            return scn_dir_rsv_prm(scanner, lexer, R_DIR_RSV_PRM);
+        }
+        if (valid_symbols[BR_BLK_STR_CTN] && is_br && scn_blk_str_cnt(scanner, lexer, BR_BLK_STR_CTN)) {
+            return true;
+        }
 
-    if ((valid_symbols[R_DQT_STR_CTN] && is_r && scn_dqt_str_cnt(scanner, lexer, R_DQT_STR_CTN)) ||
-        (valid_symbols[BR_DQT_STR_CTN] && (is_br || has_nwl) && scn_dqt_str_cnt(scanner, lexer, BR_DQT_STR_CTN))) {
-        return true;
-    }
+        if ((valid_symbols[R_DQT_STR_CTN] && is_r && scn_dqt_str_cnt(scanner, lexer, R_DQT_STR_CTN)) ||
+            (valid_symbols[BR_DQT_STR_CTN] && (is_br || has_nwl) && scn_dqt_str_cnt(scanner, lexer, BR_DQT_STR_CTN))) {
+            return true;
+        }
 
-    if ((valid_symbols[R_SQT_STR_CTN] && is_r && scn_sqt_str_cnt(scanner, lexer, R_SQT_STR_CTN)) ||
-        (valid_symbols[BR_SQT_STR_CTN] && is_br && scn_sqt_str_cnt(scanner, lexer, BR_SQT_STR_CTN))) {
-        return true;
-    }
+        if ((valid_symbols[R_SQT_STR_CTN] && is_r && scn_sqt_str_cnt(scanner, lexer, R_SQT_STR_CTN)) ||
+            (valid_symbols[BR_SQT_STR_CTN] && is_br && scn_sqt_str_cnt(scanner, lexer, BR_SQT_STR_CTN))) {
+            return true;
+        }
 
-    if (valid_symbols[R_ACR_CTN] && is_r) {
-        return scn_acr_ctn(scanner, lexer, R_ACR_CTN);
-    }
-    if (valid_symbols[R_ALS_CTN] && is_r) {
-        return scn_als_ctn(scanner, lexer, R_ALS_CTN);
+        if (valid_symbols[R_ACR_CTN] && is_r) {
+            return scn_acr_ctn(scanner, lexer, R_ACR_CTN);
+        }
+        if (valid_symbols[R_ALS_CTN] && is_r) {
+            return scn_als_ctn(scanner, lexer, R_ALS_CTN);
+        }
     }
 
     if (lexer->lookahead == '%') {
