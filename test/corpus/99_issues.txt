@@ -1,10 +1,46 @@
-=================================
-Double-quote newline escape (#10)
-=================================
+===========================================================
+Unindented double-quoted scalar with escaped newlines (#10)
+:error
+===========================================================
 
 root: "a\
 b\
 c"
+
+---
+
+=========================================
+Unindented double-quoted scalar
+:error
+=========================================
+
+root:
+  key: "a
+  b"
+
+---
+
+=========================================
+Unindented single-quoted scalar
+:error
+=========================================
+
+root:
+  key: 'a
+  b'
+
+---
+
+=========================================
+Indented quoted scalars
+=========================================
+
+root:
+  a: "a\
+   b\
+   c"
+  b: 'a
+   b'
 
 ---
 
@@ -13,13 +49,25 @@ c"
     (block_node
       (block_mapping
         (block_mapping_pair
-          key: (flow_node
+          (flow_node
             (plain_scalar
               (string_scalar)))
-          value: (flow_node
-            (double_quote_scalar
-              (escape_sequence)
-              (escape_sequence))))))))
+          (block_node
+            (block_mapping
+              (block_mapping_pair
+                (flow_node
+                  (plain_scalar
+                    (string_scalar)))
+                (flow_node
+                  (double_quote_scalar
+                    (escape_sequence)
+                    (escape_sequence))))
+              (block_mapping_pair
+                (flow_node
+                  (plain_scalar
+                    (string_scalar)))
+                (flow_node
+                  (single_quote_scalar))))))))))
 
 =========================
 Error recovery (#12, #14)
