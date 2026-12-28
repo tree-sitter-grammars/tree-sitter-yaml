@@ -1252,6 +1252,11 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                     }
                 }
             }
+            if (is_b_blk_seq_bgn && valid_symbols[BL] && cur_ind == prt_ind && cur_ind_typ == IND_SEQ) {
+                // not another item, but a key starting with '-' on the level of the parent mapping
+                POP_IND();
+                RET_SYM(BL);
+            }
         }
     } else if (lexer->lookahead == '.') {
         if (is_s) {
