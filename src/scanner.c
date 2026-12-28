@@ -495,7 +495,7 @@ static bool scn_tag(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
         return false;
     }
     adv(scanner, lexer);
-    if (is_wht(lexer->lookahead)) {
+    if (is_wht(lexer->lookahead) || lexer->lookahead == ',' || lexer->lookahead == ']' || lexer->lookahead == '}') {
         mrk_end(scanner, lexer);
         RET_SYM(result_symbol);
     }

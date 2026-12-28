@@ -327,3 +327,34 @@ d: [1.5	, x]
               (flow_node
                 (plain_scalar
                   (string_scalar))))))))))
+
+========================================
+Non-specific tag before a flow indicator
+========================================
+
+[!, a, !]
+---
+{a: !}
+
+---
+
+(stream
+  (document
+    (flow_node
+      (flow_sequence
+        (flow_node
+          (tag))
+        (flow_node
+          (plain_scalar
+            (string_scalar)))
+        (flow_node
+          (tag)))))
+  (document
+    (flow_node
+      (flow_mapping
+        (flow_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (tag)))))))
