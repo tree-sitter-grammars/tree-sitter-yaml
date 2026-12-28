@@ -72,6 +72,18 @@ mod tests {
     }
 
     #[test]
+    fn test_nul_is_not_end_of_file() {
+        for code in ["a: 1\n\0b: 2\nc: 3\n", "a: \0x\nb: 2\n", "\0", "a: |\n  b\0c\n"] {
+            let tree = parse(code);
+            assert!(tree.root_node().has_error(), "{code:?}");
+            assert_eq!(tree.root_node().end_byte(), code.len(), "{code:?}");
+        }
+        // open blocks must not be closed
+        let tree = parse("x:\n  a: b\0c\n  d: 3\ny: 4\n");
+        assert_eq!(tree.root_node().named_child_count(), 1);
+    }
+
+    #[test]
     fn test_long_lines() {
         // a comment right where a 16-bit column would overflow
         for length in 32_755..32_775 {
