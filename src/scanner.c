@@ -1,6 +1,8 @@
 #include "tree_sitter/array.h"
 #include "tree_sitter/parser.h"
 
+#include <string.h>
+
 #define _str(x) #x
 #define _file(x) _str(schema.x.c)
 
@@ -10,575 +12,441 @@
 
 #include _file(YAML_SCHEMA)
 
-// clang-format off
+// Overview
+//
+// The scanner produces all tokens of the language. White space is only reported if it matters:
+//
+// - In block context, the first token on a new line is preceded by a layout token that relates its
+//   indentation to the innermost open block: `INDENT` if it is deeper, `NEWLINE` if it is the same.
+//   Every block that ends there is closed by a zero-width `DEDENT` at the end of its last token (or at the
+//   end of the file).
+//   Indicators that continue a block (`NEXT_ITEM`, `NEXT_VALUE`) include the line break instead.
+// - Blocks are opened by the token that determines their indentation: `-`, `?`, `:` or the header of
+//   a block scalar.
+// - In flow context, line breaks are skipped; the scanner only checks the indentation.
 
+// Must be in the same order as `externals` in grammar.js.
 typedef enum {
     END_OF_FILE,
 
-    S_DIR_YML_BGN,  R_DIR_YML_VER,
-    S_DIR_TAG_BGN,  R_DIR_TAG_HDL,  R_DIR_TAG_PFX,
-    S_DIR_RSV_BGN,  R_DIR_RSV_PRM,
-    S_DRS_END,
-    S_DOC_END,
-    R_BLK_SEQ_BGN,  BR_BLK_SEQ_BGN, B_BLK_SEQ_BGN,
-    R_BLK_KEY_BGN,  BR_BLK_KEY_BGN, B_BLK_KEY_BGN,
-    R_BLK_VAL_BGN,  BR_BLK_VAL_BGN, B_BLK_VAL_BGN,
-    R_BLK_IMP_BGN,
-    R_BLK_LIT_BGN,  BR_BLK_LIT_BGN,
-    R_BLK_FLD_BGN,  BR_BLK_FLD_BGN,
-    BR_BLK_STR_CTN,
-    R_FLW_SEQ_BGN,  BR_FLW_SEQ_BGN, B_FLW_SEQ_BGN,
-    R_FLW_SEQ_END,  BR_FLW_SEQ_END, B_FLW_SEQ_END,
-    R_FLW_MAP_BGN,  BR_FLW_MAP_BGN, B_FLW_MAP_BGN,
-    R_FLW_MAP_END,  BR_FLW_MAP_END, B_FLW_MAP_END,
-    R_FLW_SEP_BGN,  BR_FLW_SEP_BGN,
-    R_FLW_KEY_BGN,  BR_FLW_KEY_BGN,
-    R_FLW_JSV_BGN,  BR_FLW_JSV_BGN,
-    R_FLW_NJV_BGN,  BR_FLW_NJV_BGN,
-    R_DQT_STR_BGN,  BR_DQT_STR_BGN, B_DQT_STR_BGN,
-    R_DQT_STR_CTN,  BR_DQT_STR_CTN,
-    R_DQT_ESC_NWL,  BR_DQT_ESC_NWL,
-    R_DQT_ESC_SEQ,  BR_DQT_ESC_SEQ,
-    R_DQT_STR_END,  BR_DQT_STR_END,
-    R_SQT_STR_BGN,  BR_SQT_STR_BGN, B_SQT_STR_BGN,
-    R_SQT_STR_CTN,  BR_SQT_STR_CTN,
-    R_SQT_ESC_SQT,  BR_SQT_ESC_SQT,
-    R_SQT_STR_END,  BR_SQT_STR_END,
+    YAML_DIRECTIVE_BEGIN,
+    YAML_VERSION,
+    TAG_DIRECTIVE_BEGIN,
+    TAG_HANDLE,
+    TAG_PREFIX,
+    DIRECTIVE_NAME,
+    DIRECTIVE_PARAMETER,
+    DOCUMENT_START,
+    DOCUMENT_END,
 
-    R_SGL_PLN_NUL_BLK, BR_SGL_PLN_NUL_BLK, B_SGL_PLN_NUL_BLK, R_SGL_PLN_NUL_FLW, BR_SGL_PLN_NUL_FLW,
-    R_SGL_PLN_BOL_BLK, BR_SGL_PLN_BOL_BLK, B_SGL_PLN_BOL_BLK, R_SGL_PLN_BOL_FLW, BR_SGL_PLN_BOL_FLW,
-    R_SGL_PLN_INT_BLK, BR_SGL_PLN_INT_BLK, B_SGL_PLN_INT_BLK, R_SGL_PLN_INT_FLW, BR_SGL_PLN_INT_FLW,
-    R_SGL_PLN_FLT_BLK, BR_SGL_PLN_FLT_BLK, B_SGL_PLN_FLT_BLK, R_SGL_PLN_FLT_FLW, BR_SGL_PLN_FLT_FLW,
-    R_SGL_PLN_TMS_BLK, BR_SGL_PLN_TMS_BLK, B_SGL_PLN_TMS_BLK, R_SGL_PLN_TMS_FLW, BR_SGL_PLN_TMS_FLW,
-    R_SGL_PLN_STR_BLK, BR_SGL_PLN_STR_BLK, B_SGL_PLN_STR_BLK, R_SGL_PLN_STR_FLW, BR_SGL_PLN_STR_FLW,
+    INDENT,
+    NEWLINE,
+    DEDENT,
 
-    R_MTL_PLN_STR_BLK,  BR_MTL_PLN_STR_BLK,
-    R_MTL_PLN_STR_FLW,  BR_MTL_PLN_STR_FLW,
+    FIRST_ITEM,
+    NEXT_ITEM,
+    EXPLICIT_KEY,
+    FIRST_VALUE,
+    NEXT_VALUE,
+    IMPLICIT_VALUE,
 
-    R_TAG,     BR_TAG,     B_TAG,
-    R_ACR_BGN, BR_ACR_BGN, B_ACR_BGN, R_ACR_CTN,
-    R_ALS_BGN, BR_ALS_BGN, B_ALS_BGN, R_ALS_CTN,
+    LITERAL_BEGIN,
+    FOLDED_BEGIN,
+    BLOCK_SCALAR_CONTENT,
 
-    BL,
+    FLOW_SEQUENCE_BEGIN,
+    FLOW_SEQUENCE_END,
+    FLOW_MAPPING_BEGIN,
+    FLOW_MAPPING_END,
+    FLOW_SEPARATOR,
+    FLOW_KEY,
+    FLOW_VALUE_SAME_LINE,
+    FLOW_VALUE,
+
+    DOUBLE_QUOTE_BEGIN,
+    DOUBLE_QUOTE_CONTENT,
+    DOUBLE_QUOTE_ESCAPE,
+    DOUBLE_QUOTE_END,
+    SINGLE_QUOTE_BEGIN,
+    SINGLE_QUOTE_CONTENT,
+    SINGLE_QUOTE_ESCAPE,
+    SINGLE_QUOTE_END,
+
+    PLAIN_NULL,
+    PLAIN_BOOLEAN,
+    PLAIN_INTEGER,
+    PLAIN_FLOAT,
+    PLAIN_TIMESTAMP,
+    PLAIN_STRING,
+
+    TAG,
+    ANCHOR_BEGIN,
+    ALIAS_BEGIN,
+    ANCHOR_NAME,
+
     COMMENT,
 
-    ERR_REC,
+    // not used in the grammar, so only valid during error recovery
+    ERROR_RECOVERY,
 } TokenType;
 
-// clang-format on
-
 typedef enum {
-    SCN_FAIL = -1,
-    SCN_STOP,
-    SCN_SUCC,
-} ScanStatus;
-
-#define IND_ROT 'r'
-#define IND_MAP 'm'
-#define IND_SEQ 'q'
-#define IND_STR 's'
-
-#define RET_SYM(RESULT_SYMBOL)                                                                                         \
-    {                                                                                                                  \
-        flush(scanner);                                                                                                \
-        lexer->result_symbol = RESULT_SYMBOL;                                                                          \
-        return true;                                                                                                   \
-    }
-
-#define POP_IND()                                                                                                      \
-    {                                                                                                                  \
-        /* incorrect status caused by error recovering */                                                              \
-        if (scanner->ind_typ_stk.size == 1) {                                                                          \
-            return false;                                                                                              \
-        }                                                                                                              \
-        pop_ind(scanner);                                                                                              \
-    }
-
-#define PUSH_IND(TYP, LEN) push_ind(scanner, TYP, LEN)
-
-#define PUSH_BGN_IND(TYP)                                                                                              \
-    {                                                                                                                  \
-        if (has_tab_ind)                                                                                               \
-            return false;                                                                                              \
-        push_ind(scanner, TYP, bgn_col);                                                                               \
-    }
-
-#define MAY_PUSH_IMP_IND(TYP)                                                                                          \
-    {                                                                                                                  \
-        if (cur_ind != scanner->blk_imp_col) {                                                                         \
-            if (scanner->blk_imp_tab)                                                                                  \
-                return false;                                                                                          \
-            push_ind(scanner, IND_MAP, scanner->blk_imp_col);                                                          \
-        }                                                                                                              \
-    }
-
-#define MAY_PUSH_SPC_SEQ_IND()                                                                                         \
-    {                                                                                                                  \
-        if (cur_ind_typ == IND_MAP) {                                                                                  \
-            push_ind(scanner, IND_SEQ, bgn_col);                                                                       \
-        }                                                                                                              \
-    }
-
-#define MAY_UPD_IMP_COL()                                                                                              \
-    {                                                                                                                  \
-        if (scanner->blk_imp_row != bgn_row) {                                                                         \
-            scanner->blk_imp_row = bgn_row;                                                                            \
-            scanner->blk_imp_col = bgn_col;                                                                            \
-            scanner->blk_imp_tab = has_tab_ind;                                                                        \
-        }                                                                                                              \
-    }
-
-#if HAS_TIMESTAMP
-#define SGL_PLN_SYM(POS, CTX)                                                                                          \
-    (scanner->rlt_sch == RS_NULL        ? POS##_SGL_PLN_NUL_##CTX                                                      \
-     : scanner->rlt_sch == RS_BOOL      ? POS##_SGL_PLN_BOL_##CTX                                                      \
-     : scanner->rlt_sch == RS_INT       ? POS##_SGL_PLN_INT_##CTX                                                      \
-     : scanner->rlt_sch == RS_FLOAT     ? POS##_SGL_PLN_FLT_##CTX                                                      \
-     : scanner->rlt_sch == RS_TIMESTAMP ? POS##_SGL_PLN_TMS_##CTX                                                      \
-                                        : POS##_SGL_PLN_STR_##CTX)
-#else
-#define SGL_PLN_SYM(POS, CTX)                                                                                          \
-    (scanner->rlt_sch == RS_NULL        ? POS##_SGL_PLN_NUL_##CTX                                                      \
-     : scanner->rlt_sch == RS_BOOL      ? POS##_SGL_PLN_BOL_##CTX                                                      \
-     : scanner->rlt_sch == RS_INT       ? POS##_SGL_PLN_INT_##CTX                                                      \
-     : scanner->rlt_sch == RS_FLOAT     ? POS##_SGL_PLN_FLT_##CTX                                                      \
-                                        : POS##_SGL_PLN_STR_##CTX)
-#endif
+    BLOCK_ROOT,
+    BLOCK_MAPPING,
+    BLOCK_SEQUENCE,
+    BLOCK_SCALAR,
+} BlockType;
 
 typedef struct {
-    // Rows are relative to the end of the previous token, which keeps the
-    // serialized state independent of the position in the file.
-    int32_t row; // always 0 between tokens, not serialized
-    int32_t col;
-    int32_t blk_imp_row; // 0 if on the row of the previous token's end, otherwise -1
-    int16_t blk_imp_col;
-    int16_t blk_imp_tab;
-    Array(int16_t) ind_typ_stk;
-    Array(int16_t) ind_len_stk;
+    // Content must be indented by more than this, items of the block are indented by exactly this.
+    int32_t column;
+    BlockType type;
+} Block;
 
-    // temp
+// All rows are relative to the end of the previous token. This avoids any limit on the number of lines
+// and allows tokens to be reused after an edit further up.
+typedef struct {
+    // the column at the end of the previous token
+    int32_t column;
+    // the first token on the current row that can be (the start of) an implicit key
+    int32_t key_column;
+    bool has_key;
+    bool key_after_tab;
+    // the white space before an `INDENT` contains tabs
+    bool indent_has_tab;
+    // the previous token can be followed by an adjacent `:` in flow context, as in `{"a":1}`
+    bool is_json_like;
+    // the layout token was emitted in front of the line break, which hence must be skipped
+    bool skip_newline;
+    uint32_t flow_depth;
+    // The open blocks. The first entry is always the root.
+    Array(Block) blocks;
+
+    // only used while scanning a token
+    int32_t row;
     int32_t end_row;
-    int32_t end_col;
-    int32_t cur_row;
-    int32_t cur_col;
-    int32_t cur_chr;
-    int8_t sch_stt;
-    ResultSchema rlt_sch;
+    int32_t end_column;
+    int32_t key_row;
+    int32_t previous;
+    int8_t schema_state;
+    ResultSchema schema_result;
 } Scanner;
 
-static unsigned serialize(Scanner *scanner, char *buffer) {
-    size_t size = 0;
-    *(int32_t *)&buffer[size] = scanner->col;
-    size += sizeof(int32_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_row;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_col;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->blk_imp_tab;
-    size += sizeof(int16_t);
-    int16_t *typ_itr = scanner->ind_typ_stk.contents + 1;
-    int16_t *typ_end = scanner->ind_typ_stk.contents + scanner->ind_typ_stk.size;
-    int16_t *len_itr = scanner->ind_len_stk.contents + 1;
-    // only write complete entries; anything nested deeper than the buffer allows is dropped
-    for (; typ_itr != typ_end && size + 2 * sizeof(int16_t) <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
-         ++typ_itr, ++len_itr) {
-        *(int16_t *)&buffer[size] = *typ_itr;
-        size += sizeof(int16_t);
-        *(int16_t *)&buffer[size] = *len_itr;
-        size += sizeof(int16_t);
-    }
-    return size;
+// The white space in front of a token.
+typedef struct {
+    int32_t indent; // the number of leading spaces on the last line
+    bool has_tab;   // the last line contains tabs
+} Space;
+
+// Characters
+
+static inline bool is_blank(int32_t c) { return c == ' ' || c == '\t'; }
+
+static inline bool is_newline(int32_t c) { return c == '\r' || c == '\n'; }
+
+static inline bool is_digit(int32_t c) { return c >= '0' && c <= '9'; }
+
+static inline bool is_hex_digit(int32_t c) {
+    return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
-    scanner->row = 0;
-    scanner->col = 0;
-    scanner->blk_imp_row = -1;
-    scanner->blk_imp_col = -1;
-    scanner->blk_imp_tab = 0;
-    array_delete(&scanner->ind_typ_stk);
-    array_push(&scanner->ind_typ_stk, IND_ROT);
-    array_delete(&scanner->ind_len_stk);
-    array_push(&scanner->ind_len_stk, -1);
-    if (length > 0) {
-        size_t size = 0;
-        scanner->col = *(int32_t *)&buffer[size];
-        size += sizeof(int32_t);
-        scanner->blk_imp_row = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->blk_imp_col = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->blk_imp_tab = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        while (size < length) {
-            array_push(&scanner->ind_typ_stk, *(int16_t *)&buffer[size]);
-            size += sizeof(int16_t);
-            array_push(&scanner->ind_len_stk, *(int16_t *)&buffer[size]);
-            size += sizeof(int16_t);
-        }
-        assert(size == length);
-    }
+static inline bool is_word_char(int32_t c) {
+    return c == '-' || is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-static inline void adv(Scanner *scanner, TSLexer *lexer) {
-    scanner->cur_col++;
-    scanner->cur_chr = lexer->lookahead;
-    lexer->advance(lexer, false);
-}
+// nb-json
+static inline bool is_quoted_char(int32_t c) { return c == '\t' || (c >= 0x20 && c <= 0x10ffff); }
 
-static inline void adv_nwl(Scanner *scanner, TSLexer *lexer) {
-    scanner->cur_row++;
-    scanner->cur_col = 0;
-    scanner->cur_chr = lexer->lookahead;
-    lexer->advance(lexer, false);
-}
-
-static inline void skp(Scanner *scanner, TSLexer *lexer) {
-    scanner->cur_col++;
-    scanner->cur_chr = lexer->lookahead;
-    lexer->advance(lexer, true);
-}
-
-static inline void skp_nwl(Scanner *scanner, TSLexer *lexer) {
-    scanner->cur_row++;
-    scanner->cur_col = 0;
-    scanner->cur_chr = lexer->lookahead;
-    lexer->advance(lexer, true);
-}
-
-static inline void mrk_end(Scanner *scanner, TSLexer *lexer) {
-    scanner->end_row = scanner->cur_row;
-    scanner->end_col = scanner->cur_col;
-    lexer->mark_end(lexer);
-}
-
-static inline void init(Scanner *scanner) {
-    scanner->cur_row = scanner->row;
-    scanner->cur_col = scanner->col;
-    scanner->cur_chr = 0;
-    scanner->sch_stt = 0;
-    scanner->rlt_sch = RS_STR;
-}
-
-static inline void flush(Scanner *scanner) {
-    scanner->blk_imp_row = scanner->blk_imp_row == scanner->end_row ? 0 : -1;
-    scanner->row = 0;
-    scanner->col = scanner->end_col;
-}
-
-static inline void pop_ind(Scanner *scanner) {
-    array_pop(&scanner->ind_len_stk);
-    array_pop(&scanner->ind_typ_stk);
-}
-
-static inline void push_ind(Scanner *scanner, int16_t typ, int16_t len) {
-    array_push(&scanner->ind_len_stk, len);
-    array_push(&scanner->ind_typ_stk, typ);
-}
-
-static inline bool is_wsp(int32_t c) { return c == ' ' || c == '\t'; }
-
-static inline bool is_nwl(int32_t c) { return c == '\r' || c == '\n'; }
-
-static inline bool is_wht(int32_t c) { return is_wsp(c) || is_nwl(c) || c == 0; }
-
-static inline bool is_ns_dec_digit(int32_t c) { return c >= '0' && c <= '9'; }
-
-static inline bool is_ns_hex_digit(int32_t c) {
-    return is_ns_dec_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-}
-
-static inline bool is_ns_word_char(int32_t c) {
-    return c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-static inline bool is_nb_json(int32_t c) { return c == 0x09 || (c >= 0x20 && c <= 0x10ffff); }
-
-static inline bool is_nb_double_char(int32_t c) { return is_nb_json(c) && c != '\\' && c != '"'; }
-
-static inline bool is_nb_single_char(int32_t c) { return is_nb_json(c) && c != '\''; }
-
-static inline bool is_ns_char(int32_t c) {
+// ns-char
+static inline bool is_nonspace(int32_t c) {
     return (c >= 0x21 && c <= 0x7e) || c == 0x85 || (c >= 0xa0 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfefe) ||
            (c >= 0xff00 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff);
 }
 
-static inline bool is_c_indicator(int32_t c) {
-    return c == '-' || c == '?' || c == ':' || c == ',' || c == '[' || c == ']' || c == '{' || c == '}' || c == '#' ||
-           c == '&' || c == '*' || c == '!' || c == '|' || c == '>' || c == '\'' || c == '"' || c == '%' || c == '@' ||
-           c == '`';
+static inline bool is_flow_indicator(int32_t c) { return c == ',' || c == '[' || c == ']' || c == '{' || c == '}'; }
+
+static inline bool is_indicator(int32_t c) {
+    switch (c) {
+        case '-':
+        case '?':
+        case ':':
+        case ',':
+        case '[':
+        case ']':
+        case '{':
+        case '}':
+        case '#':
+        case '&':
+        case '*':
+        case '!':
+        case '|':
+        case '>':
+        case '\'':
+        case '"':
+        case '%':
+        case '@':
+        case '`':
+            return true;
+        default:
+            return false;
+    }
 }
 
-static inline bool is_c_flow_indicator(int32_t c) { return c == ',' || c == '[' || c == ']' || c == '{' || c == '}'; }
+// ns-anchor-char
+static inline bool is_anchor_char(int32_t c) { return is_nonspace(c) && !is_flow_indicator(c); }
 
-static inline bool is_plain_safe_in_block(int32_t c) { return is_ns_char(c); }
-
-static inline bool is_plain_safe_in_flow(int32_t c) { return is_ns_char(c) && !is_c_flow_indicator(c); }
-
-static inline bool is_ns_uri_char(int32_t c) {
-    return is_ns_word_char(c) || c == '#' || c == ';' || c == '/' || c == '?' || c == ':' || c == '@' || c == '&' ||
-           c == '=' || c == '+' || c == '$' || c == ',' || c == '_' || c == '.' || c == '!' || c == '~' || c == '*' ||
-           c == '\'' || c == '(' || c == ')' || c == '[' || c == ']';
+// ns-tag-char, except for escapes
+static inline bool is_tag_char(int32_t c) {
+    switch (c) {
+        case '#':
+        case ';':
+        case '/':
+        case '?':
+        case ':':
+        case '@':
+        case '&':
+        case '=':
+        case '+':
+        case '$':
+        case '_':
+        case '.':
+        case '~':
+        case '*':
+        case '\'':
+        case '(':
+        case ')':
+            return true;
+        default:
+            return is_word_char(c);
+    }
 }
 
-static inline bool is_ns_tag_char(int32_t c) {
-    return is_ns_word_char(c) || c == '#' || c == ';' || c == '/' || c == '?' || c == ':' || c == '@' || c == '&' ||
-           c == '=' || c == '+' || c == '$' || c == '_' || c == '.' || c == '~' || c == '*' || c == '\'' || c == '(' ||
-           c == ')';
+// ns-uri-char, except for escapes
+static inline bool is_uri_char(int32_t c) {
+    return is_tag_char(c) || c == ',' || c == '!' || c == '[' || c == ']';
 }
 
-static inline bool is_ns_anchor_char(int32_t c) { return is_ns_char(c) && !is_c_flow_indicator(c); }
-
-static ScanStatus scn_uri_esc(Scanner *scanner, TSLexer *lexer) {
-    if (lexer->lookahead != '%') {
-        return SCN_STOP;
-    }
-    mrk_end(scanner, lexer);
-    adv(scanner, lexer);
-    if (!is_ns_hex_digit(lexer->lookahead)) {
-        return SCN_FAIL;
-    }
-    adv(scanner, lexer);
-    if (!is_ns_hex_digit(lexer->lookahead)) {
-        return SCN_FAIL;
-    }
-    adv(scanner, lexer);
-    return SCN_SUCC;
+static inline bool at_space(TSLexer *lexer) {
+    return is_blank(lexer->lookahead) || is_newline(lexer->lookahead) || lexer->eof(lexer);
 }
 
-static ScanStatus scn_ns_uri_char(Scanner *scanner, TSLexer *lexer) {
-    if (is_ns_uri_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-        return SCN_SUCC;
-    }
-    return scn_uri_esc(scanner, lexer);
-}
+// Lexing
 
-static ScanStatus scn_ns_tag_char(Scanner *scanner, TSLexer *lexer) {
-    if (is_ns_tag_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-        return SCN_SUCC;
-    }
-    return scn_uri_esc(scanner, lexer);
-}
-
-static bool scn_dir_bgn(Scanner *scanner, TSLexer *lexer) {
-    adv(scanner, lexer);
-    if (lexer->lookahead == 'Y') {
-        adv(scanner, lexer);
-        if (lexer->lookahead == 'A') {
-            adv(scanner, lexer);
-            if (lexer->lookahead == 'M') {
-                adv(scanner, lexer);
-                if (lexer->lookahead == 'L') {
-                    adv(scanner, lexer);
-                    if (is_wht(lexer->lookahead)) {
-                        mrk_end(scanner, lexer);
-                        RET_SYM(S_DIR_YML_BGN);
-                    }
-                }
-            }
-        }
-    } else if (lexer->lookahead == 'T') {
-        adv(scanner, lexer);
-        if (lexer->lookahead == 'A') {
-            adv(scanner, lexer);
-            if (lexer->lookahead == 'G') {
-                adv(scanner, lexer);
-                if (is_wht(lexer->lookahead)) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(S_DIR_TAG_BGN);
-                }
-            }
-        }
-    }
-    for (;;) {
-        if (!is_ns_char(lexer->lookahead)) {
-            break;
-        }
-        adv(scanner, lexer);
-    }
-    if (scanner->cur_col > 1 && is_wht(lexer->lookahead)) {
-        mrk_end(scanner, lexer);
-        RET_SYM(S_DIR_RSV_BGN);
-    }
-    return false;
-}
-
-static bool scn_dir_yml_ver(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    uint16_t n1 = 0;
-    uint16_t n2 = 0;
-    while (is_ns_dec_digit(lexer->lookahead)) {
-        adv(scanner, lexer);
-        n1++;
-    }
-    if (lexer->lookahead != '.') {
-        return false;
-    }
-    adv(scanner, lexer);
-    while (is_ns_dec_digit(lexer->lookahead)) {
-        adv(scanner, lexer);
-        n2++;
-    }
-    if (n1 == 0 || n2 == 0) {
-        return false;
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
-}
-
-static bool scn_tag_hdl_tal(Scanner *scanner, TSLexer *lexer) {
-    if (lexer->lookahead == '!') {
-        adv(scanner, lexer);
-        return true;
-    }
-    uint16_t n = 0;
-    while (is_ns_word_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-        n++;
-    }
-    if (n == 0) {
-        return true;
-    }
-    if (lexer->lookahead == '!') {
-        adv(scanner, lexer);
-        return true;
-    }
-    return false;
-}
-
-static bool scn_dir_tag_hdl(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead == '!') {
-        adv(scanner, lexer);
-        if (scn_tag_hdl_tal(scanner, lexer)) {
-            mrk_end(scanner, lexer);
-            RET_SYM(result_symbol);
-        }
-    }
-    return false;
-}
-
-static bool scn_dir_tag_pfx(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead == '!') {
-        adv(scanner, lexer);
-    } else if (scn_ns_tag_char(scanner, lexer) == SCN_SUCC) {
-        ;
+static inline void advance(Scanner *scanner, TSLexer *lexer) {
+    scanner->previous = lexer->lookahead;
+    if (is_newline(lexer->lookahead)) {
+        scanner->row++;
+        scanner->column = 0;
     } else {
+        scanner->column++;
+    }
+    lexer->advance(lexer, false);
+}
+
+static inline void mark_end(Scanner *scanner, TSLexer *lexer) {
+    scanner->end_row = scanner->row;
+    scanner->end_column = scanner->column;
+    lexer->mark_end(lexer);
+}
+
+// Returns a token that ends at the last call of `mark_end`.
+static bool finish(Scanner *scanner, TSLexer *lexer, TokenType token) {
+    scanner->column = scanner->end_column;
+    scanner->has_key = scanner->has_key && scanner->key_row == scanner->end_row;
+    scanner->indent_has_tab = false;
+    scanner->skip_newline = false;
+    if (token != COMMENT) {
+        scanner->is_json_like = false;
+    }
+    lexer->result_symbol = (TSSymbol)token;
+    return true;
+}
+
+// Returns a token that ends at the current position.
+static bool finish_here(Scanner *scanner, TSLexer *lexer, TokenType token) {
+    mark_end(scanner, lexer);
+    return finish(scanner, lexer, token);
+}
+
+static bool finish_json_like(Scanner *scanner, TSLexer *lexer, TokenType token) {
+    finish_here(scanner, lexer, token);
+    scanner->is_json_like = true;
+    return true;
+}
+
+static void open_block(Scanner *scanner, BlockType type, int32_t column) {
+    Block block = {column, type};
+    array_push(&scanner->blocks, block);
+}
+
+static bool close_block(Scanner *scanner, TSLexer *lexer) {
+    if (scanner->blocks.size == 1) {
         return false;
     }
-    for (;;) {
-        switch (scn_ns_uri_char(scanner, lexer)) {
-            case SCN_STOP:
-                mrk_end(scanner, lexer);
-            case SCN_FAIL:
-                RET_SYM(result_symbol);
-            default:
-                break;
+    (void)array_pop(&scanner->blocks);
+    return finish(scanner, lexer, DEDENT);
+}
+
+// Remembers that the current token starts at `column` if it can be (the start of) an implicit key.
+static void start_key(Scanner *scanner, int32_t column, bool after_tab) {
+    if (scanner->flow_depth == 0 && !(scanner->has_key && scanner->key_row == scanner->row)) {
+        scanner->has_key = true;
+        scanner->key_row = scanner->row;
+        scanner->key_column = column;
+        scanner->key_after_tab = after_tab;
+    }
+}
+
+static inline bool can_start_document_marker(Scanner *scanner, TSLexer *lexer) {
+    return scanner->column == 0 && (lexer->lookahead == '-' || lexer->lookahead == '.');
+}
+
+// Skips the rest of `---` or `...` after its first character.
+static bool scan_document_marker(Scanner *scanner, TSLexer *lexer) {
+    int32_t marker = scanner->previous;
+    for (int i = 0; i < 2; i++) {
+        if (lexer->lookahead != marker) {
+            return false;
         }
+        advance(scanner, lexer);
+    }
+    return at_space(lexer);
+}
+
+// Directives, tags and anchors
+
+static bool scan_word(Scanner *scanner, TSLexer *lexer, const char *word) {
+    for (; *word; word++) {
+        if (lexer->lookahead != *word) {
+            return false;
+        }
+        advance(scanner, lexer);
+    }
+    return at_space(lexer);
+}
+
+static bool scan_directive(Scanner *scanner, TSLexer *lexer) {
+    advance(scanner, lexer);
+    if (lexer->lookahead == 'Y' && scan_word(scanner, lexer, "YAML")) {
+        return finish_here(scanner, lexer, YAML_DIRECTIVE_BEGIN);
+    }
+    if (lexer->lookahead == 'T' && scan_word(scanner, lexer, "TAG")) {
+        return finish_here(scanner, lexer, TAG_DIRECTIVE_BEGIN);
+    }
+    while (is_nonspace(lexer->lookahead)) {
+        advance(scanner, lexer);
+    }
+    return scanner->column > 1 && at_space(lexer) && finish_here(scanner, lexer, DIRECTIVE_NAME);
+}
+
+static bool scan_digits(Scanner *scanner, TSLexer *lexer) {
+    if (!is_digit(lexer->lookahead)) {
+        return false;
+    }
+    while (is_digit(lexer->lookahead)) {
+        advance(scanner, lexer);
+    }
+    return true;
+}
+
+static bool scan_yaml_version(Scanner *scanner, TSLexer *lexer) {
+    if (!scan_digits(scanner, lexer) || lexer->lookahead != '.') {
+        return false;
+    }
+    advance(scanner, lexer);
+    return scan_digits(scanner, lexer) && finish_here(scanner, lexer, YAML_VERSION);
+}
+
+// Skips the rest of a tag handle after the initial `!`. Returns false if this turned out to be the
+// start of a suffix, as in `!foo`.
+static bool scan_tag_handle(Scanner *scanner, TSLexer *lexer) {
+    bool is_empty = true;
+    while (is_word_char(lexer->lookahead)) {
+        advance(scanner, lexer);
+        is_empty = false;
+    }
+    if (lexer->lookahead == '!') {
+        advance(scanner, lexer);
+        return true;
+    }
+    return is_empty;
+}
+
+// Skips characters that satisfy `is_valid` and escapes (`%20`). The end is marked before every escape,
+// so that an invalid one is not part of the token. Returns whether there was any character; `*valid`
+// is set to false after an invalid escape.
+static bool scan_uri(Scanner *scanner, TSLexer *lexer, bool (*is_valid)(int32_t), bool *valid) {
+    bool is_empty = true;
+    *valid = true;
+    for (;;) {
+        if (is_valid(lexer->lookahead)) {
+            advance(scanner, lexer);
+        } else if (lexer->lookahead == '%') {
+            mark_end(scanner, lexer);
+            advance(scanner, lexer);
+            for (int i = 0; i < 2; i++) {
+                if (!is_hex_digit(lexer->lookahead)) {
+                    *valid = false;
+                    return !is_empty;
+                }
+                advance(scanner, lexer);
+            }
+        } else {
+            return !is_empty;
+        }
+        is_empty = false;
     }
 }
 
-static bool scn_dir_rsv_prm(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (!is_ns_char(lexer->lookahead)) {
+static bool scan_tag_prefix(Scanner *scanner, TSLexer *lexer) {
+    bool valid;
+    if (lexer->lookahead == '!') {
+        advance(scanner, lexer);
+    } else if (!scan_uri(scanner, lexer, is_tag_char, &valid)) {
         return false;
+    } else if (!valid) {
+        return finish(scanner, lexer, TAG_PREFIX);
     }
-    adv(scanner, lexer);
-    while (is_ns_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
+    scan_uri(scanner, lexer, is_uri_char, &valid);
+    return valid ? finish_here(scanner, lexer, TAG_PREFIX) : finish(scanner, lexer, TAG_PREFIX);
 }
 
-static bool scn_tag(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead != '!') {
-        return false;
-    }
-    adv(scanner, lexer);
-    if (is_wht(lexer->lookahead) || lexer->lookahead == ',' || lexer->lookahead == ']' || lexer->lookahead == '}') {
-        mrk_end(scanner, lexer);
-        RET_SYM(result_symbol);
+static bool scan_tag(Scanner *scanner, TSLexer *lexer) {
+    bool valid;
+    advance(scanner, lexer);
+    if (at_space(lexer) || lexer->lookahead == ',' || lexer->lookahead == ']' || lexer->lookahead == '}') {
+        return finish_here(scanner, lexer, TAG); // non-specific
     }
     if (lexer->lookahead == '<') {
-        adv(scanner, lexer);
-        if (scn_ns_uri_char(scanner, lexer) != SCN_SUCC) {
+        advance(scanner, lexer);
+        if (!scan_uri(scanner, lexer, is_uri_char, &valid) || !valid || lexer->lookahead != '>') {
             return false;
         }
-        for (;;) {
-            switch (scn_ns_uri_char(scanner, lexer)) {
-                case SCN_STOP:
-                    if (lexer->lookahead == '>') {
-                        adv(scanner, lexer);
-                        mrk_end(scanner, lexer);
-                        RET_SYM(result_symbol);
-                    }
-                case SCN_FAIL:
-                    return false;
-                default:
-                    break;
-            }
-        }
-    } else {
-        if (scn_tag_hdl_tal(scanner, lexer) && scn_ns_tag_char(scanner, lexer) != SCN_SUCC) {
-            return false;
-        }
-        for (;;) {
-            switch (scn_ns_tag_char(scanner, lexer)) {
-                case SCN_STOP:
-                    mrk_end(scanner, lexer);
-                case SCN_FAIL:
-                    RET_SYM(result_symbol);
-                default:
-                    break;
-            }
-        }
+        advance(scanner, lexer);
+        return finish_here(scanner, lexer, TAG);
     }
-    return false;
-}
-
-static bool scn_acr_bgn(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead != '&') {
+    bool has_handle = scan_tag_handle(scanner, lexer);
+    if (!scan_uri(scanner, lexer, is_tag_char, &valid) && has_handle) {
         return false;
     }
-    adv(scanner, lexer);
-    if (!is_ns_anchor_char(lexer->lookahead)) {
-        return false;
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
+    return valid ? finish_here(scanner, lexer, TAG) : finish(scanner, lexer, TAG);
 }
 
-static bool scn_acr_ctn(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    while (is_ns_anchor_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
+static bool scan_anchor(Scanner *scanner, TSLexer *lexer, TokenType token) {
+    advance(scanner, lexer);
+    return is_anchor_char(lexer->lookahead) && finish_here(scanner, lexer, token);
 }
 
-static bool scn_als_bgn(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead != '*') {
-        return false;
-    }
-    adv(scanner, lexer);
-    if (!is_ns_anchor_char(lexer->lookahead)) {
-        return false;
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
-}
+// Scalars
 
-static bool scn_als_ctn(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    while (is_ns_anchor_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
-}
-
-static bool scn_dqt_esc_seq(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    uint16_t i;
+static bool scan_escape(Scanner *scanner, TSLexer *lexer) {
+    int digits = 0;
+    advance(scanner, lexer);
     switch (lexer->lookahead) {
+        case '\r':
+        case '\n':
+            // the line break is part of the content, which checks the indentation
+            return finish_here(scanner, lexer, DOUBLE_QUOTE_ESCAPE);
         case '0':
         case 'a':
         case 'b':
@@ -586,9 +454,9 @@ static bool scn_dqt_esc_seq(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
         case '\t':
         case 'n':
         case 'v':
+        case 'f':
         case 'r':
         case 'e':
-        case 'f':
         case ' ':
         case '"':
         case '/':
@@ -597,828 +465,675 @@ static bool scn_dqt_esc_seq(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
         case '_':
         case 'L':
         case 'P':
-            adv(scanner, lexer);
-            break;
-        case 'U':
-            adv(scanner, lexer);
-            for (i = 0; i < 8; i++) {
-                if (is_ns_hex_digit(lexer->lookahead)) {
-                    adv(scanner, lexer);
-                } else {
-                    return false;
-                }
-            }
-            break;
-        case 'u':
-            adv(scanner, lexer);
-            for (i = 0; i < 4; i++) {
-                if (is_ns_hex_digit(lexer->lookahead)) {
-                    adv(scanner, lexer);
-                } else {
-                    return false;
-                }
-            }
             break;
         case 'x':
-            adv(scanner, lexer);
-            for (i = 0; i < 2; i++) {
-                if (is_ns_hex_digit(lexer->lookahead)) {
-                    adv(scanner, lexer);
-                } else {
-                    return false;
-                }
-            }
+            digits = 2;
+            break;
+        case 'u':
+            digits = 4;
+            break;
+        case 'U':
+            digits = 8;
             break;
         default:
             return false;
     }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
+    advance(scanner, lexer);
+    for (; digits > 0; digits--) {
+        if (!is_hex_digit(lexer->lookahead)) {
+            return false;
+        }
+        advance(scanner, lexer);
+    }
+    return finish_here(scanner, lexer, DOUBLE_QUOTE_ESCAPE);
 }
 
-static bool scn_drs_doc_end(Scanner *scanner, TSLexer *lexer) {
-    if (lexer->lookahead != '-' && lexer->lookahead != '.') {
+// Skips line breaks and the following white space. Returns the number of leading spaces on the last line.
+static int32_t scan_line_breaks(Scanner *scanner, TSLexer *lexer) {
+    int32_t indent = 0;
+    while (is_newline(lexer->lookahead)) {
+        advance(scanner, lexer);
+        while (lexer->lookahead == ' ') {
+            advance(scanner, lexer);
+        }
+        indent = scanner->column;
+        while (is_blank(lexer->lookahead)) {
+            advance(scanner, lexer);
+        }
+    }
+    return indent;
+}
+
+static bool scan_quoted(Scanner *scanner, TSLexer *lexer, bool is_double) {
+    int32_t quote = is_double ? '"' : '\'';
+    if (lexer->lookahead == quote) {
+        advance(scanner, lexer);
+        if (!is_double && lexer->lookahead == quote) {
+            advance(scanner, lexer);
+            return finish_here(scanner, lexer, SINGLE_QUOTE_ESCAPE);
+        }
+        return finish_json_like(scanner, lexer, is_double ? DOUBLE_QUOTE_END : SINGLE_QUOTE_END);
+    }
+    if (is_double && lexer->lookahead == '\\') {
+        return scan_escape(scanner, lexer);
+    }
+
+    while (lexer->lookahead != quote && !(is_double && lexer->lookahead == '\\')) {
+        if (is_newline(lexer->lookahead)) {
+            int32_t indent = scan_line_breaks(scanner, lexer);
+            if (lexer->eof(lexer) || indent <= array_back(&scanner->blocks)->column) {
+                return false;
+            }
+            if (can_start_document_marker(scanner, lexer)) {
+                advance(scanner, lexer);
+                if (scan_document_marker(scanner, lexer)) {
+                    return false;
+                }
+            }
+        } else if (is_quoted_char(lexer->lookahead) && !lexer->eof(lexer)) {
+            advance(scanner, lexer);
+        } else {
+            return false;
+        }
+    }
+    return finish_here(scanner, lexer, is_double ? DOUBLE_QUOTE_CONTENT : SINGLE_QUOTE_CONTENT);
+}
+
+static bool scan_block_scalar_header(Scanner *scanner, TSLexer *lexer, TokenType token) {
+    int32_t parent = array_back(&scanner->blocks)->column;
+    int32_t indent = 0;
+    bool has_chomping = false;
+
+    advance(scanner, lexer);
+    for (int i = 0; i < 2; i++) {
+        if (indent == 0 && lexer->lookahead >= '1' && lexer->lookahead <= '9') {
+            indent = lexer->lookahead - '0';
+            advance(scanner, lexer);
+        } else if (!has_chomping && (lexer->lookahead == '+' || lexer->lookahead == '-')) {
+            has_chomping = true;
+            advance(scanner, lexer);
+        }
+    }
+    if (!at_space(lexer)) {
         return false;
     }
-    int32_t delimeter = lexer->lookahead;
-    adv(scanner, lexer);
-    if (lexer->lookahead == delimeter) {
-        adv(scanner, lexer);
-        if (lexer->lookahead == delimeter) {
-            adv(scanner, lexer);
-            if (is_wht(lexer->lookahead)) {
-                return true;
+    mark_end(scanner, lexer);
+
+    int32_t column = parent;
+    if (indent > 0) {
+        column += indent - 1;
+    } else {
+        // detect the indentation from the first line that is not empty
+        while (!is_newline(lexer->lookahead) && !lexer->eof(lexer)) {
+            advance(scanner, lexer);
+        }
+        while (is_newline(lexer->lookahead)) {
+            advance(scanner, lexer);
+            while (lexer->lookahead == ' ') {
+                advance(scanner, lexer);
+            }
+            if (scanner->column - 1 > column) {
+                column = scanner->column - 1;
             }
         }
     }
-    mrk_end(scanner, lexer);
+    open_block(scanner, BLOCK_SCALAR, column);
+    return finish(scanner, lexer, token);
+}
+
+// Scans everything up to the last character of the scalar that is not white space.
+static bool scan_block_scalar_content(Scanner *scanner, TSLexer *lexer) {
+    int32_t column = array_back(&scanner->blocks)->column;
+    for (;;) {
+        if (can_start_document_marker(scanner, lexer)) {
+            advance(scanner, lexer);
+            if (scan_document_marker(scanner, lexer)) {
+                break;
+            }
+            mark_end(scanner, lexer);
+        }
+        while (is_nonspace(lexer->lookahead) || is_blank(lexer->lookahead)) {
+            bool is_content = !is_blank(lexer->lookahead);
+            advance(scanner, lexer);
+            if (is_content) {
+                mark_end(scanner, lexer);
+            }
+        }
+        if (!is_newline(lexer->lookahead) || scan_line_breaks(scanner, lexer) <= column || lexer->eof(lexer)) {
+            break;
+        }
+    }
+    return finish(scanner, lexer, BLOCK_SCALAR_CONTENT);
+}
+
+static inline bool is_plain_char(Scanner *scanner, int32_t c) {
+    return scanner->flow_depth > 0 ? is_anchor_char(c) : is_nonspace(c);
+}
+
+static inline void update_schema(Scanner *scanner) {
+    scanner->schema_state = adv_sch_stt(scanner->schema_state, scanner->previous, &scanner->schema_result);
+}
+
+// Skips the rest of a line of a plain scalar. Returns whether the scalar can continue on the next line.
+static bool scan_plain_line(Scanner *scanner, TSLexer *lexer) {
+    for (;;) {
+        int32_t c = lexer->lookahead;
+        if (is_blank(c)) {
+            advance(scanner, lexer);
+            update_schema(scanner);
+            continue;
+        }
+        if (!is_plain_char(scanner, c) || (c == '#' && !is_plain_char(scanner, scanner->previous))) {
+            return is_newline(c);
+        }
+        advance(scanner, lexer);
+        if (c == ':' && !is_plain_char(scanner, lexer->lookahead)) {
+            return false; // a value indicator
+        }
+        mark_end(scanner, lexer);
+        update_schema(scanner);
+    }
+}
+
+static TokenType plain_token(ResultSchema result) {
+    switch (result) {
+        case RS_NULL:
+            return PLAIN_NULL;
+        case RS_BOOL:
+            return PLAIN_BOOLEAN;
+        case RS_INT:
+            return PLAIN_INTEGER;
+        case RS_FLOAT:
+            return PLAIN_FLOAT;
+#if HAS_TIMESTAMP
+        case RS_TIMESTAMP:
+            return PLAIN_TIMESTAMP;
+#endif
+        default:
+            return PLAIN_STRING;
+    }
+}
+
+// Scans a plain scalar that started with `first` at `column` in the current row. Up to three characters may
+// already have been consumed to check for an indicator or a document marker.
+static bool scan_plain(Scanner *scanner, TSLexer *lexer, int32_t first, int32_t column) {
+    int32_t first_row = scanner->row;
+    int32_t parent = array_back(&scanner->blocks)->column;
+
+    if (scanner->column == column) {
+        advance(scanner, lexer);
+    }
+    if (scanner->column == column + 1) {
+        bool is_valid = first == '-' || first == '?' || first == ':' ? is_plain_char(scanner, lexer->lookahead)
+                                                                     : is_nonspace(first) && !is_indicator(first);
+        if (!is_valid) {
+            return false;
+        }
+        scanner->schema_result = RS_STR;
+        scanner->schema_state = adv_sch_stt(0, first, &scanner->schema_result);
+    } else {
+        // starts with `--` or `..`
+        scanner->schema_result = RS_STR;
+        scanner->schema_state = SCH_STT_FRZ;
+    }
+    mark_end(scanner, lexer);
+
+    while (scan_plain_line(scanner, lexer)) {
+        scan_line_breaks(scanner, lexer);
+        if (lexer->eof(lexer) || scanner->column <= parent) {
+            break;
+        }
+        if (can_start_document_marker(scanner, lexer)) {
+            advance(scanner, lexer);
+            if (scan_document_marker(scanner, lexer)) {
+                break;
+            }
+            mark_end(scanner, lexer);
+        }
+    }
+    return finish(scanner, lexer, scanner->end_row == first_row ? plain_token(scanner->schema_result) : PLAIN_STRING);
+}
+
+static bool scan_comment(Scanner *scanner, TSLexer *lexer) {
+    while (!is_newline(lexer->lookahead) && !lexer->eof(lexer)) {
+        advance(scanner, lexer);
+    }
+    return finish_here(scanner, lexer, COMMENT);
+}
+
+// Scans the content or the end of a block scalar on a new line.
+static bool scan_block_scalar(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, Space space) {
+    int32_t column = array_back(&scanner->blocks)->column;
+    if (space.indent > column) {
+        if (!valid_symbols[BLOCK_SCALAR_CONTENT]) {
+            // only after a document marker ended the content of a top-level scalar
+            return close_block(scanner, lexer);
+        }
+        if (can_start_document_marker(scanner, lexer)) {
+            advance(scanner, lexer);
+            if (scan_document_marker(scanner, lexer)) {
+                return close_block(scanner, lexer);
+            }
+            mark_end(scanner, lexer);
+        }
+        return scan_block_scalar_content(scanner, lexer);
+    }
+    // less indented comments may be preceded by tabs
+    return scanner->column <= column && (!space.has_tab || lexer->lookahead == '#') && close_block(scanner, lexer);
+}
+
+// Scans the first token on a new line in block context.
+static bool scan_layout(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, Space space) {
+    Block block = *array_back(&scanner->blocks);
+    Block parent = scanner->blocks.size > 1 ? *array_get(&scanner->blocks, scanner->blocks.size - 2) : block;
+    int32_t c = lexer->lookahead;
+    int32_t column = scanner->column;
+    bool is_same = space.indent == block.column && !space.has_tab;
+    bool is_deeper = space.indent > block.column;
+    // a sequence with the same indentation as the mapping it is a value of
+    bool is_unindented = block.type == BLOCK_SEQUENCE && block.column == parent.column;
+
+    // The end of a block. A sequence without indentation also ends before a key.
+    if (valid_symbols[DEDENT] && !space.has_tab && column <= block.column) {
+        bool is_end = is_unindented ? column < block.column || c != '-'
+                                    : column <= parent.column || block.type == BLOCK_SCALAR;
+        if (is_end) {
+            return close_block(scanner, lexer);
+        }
+    }
+
+    bool is_marker = can_start_document_marker(scanner, lexer);
+    if (is_marker || (is_same && (c == '-' || c == ':'))) {
+        // The following characters decide whether to return a `DEDENT`, which has to end in front of the line
+        // break. Hence other layout tokens can only be moved after it if no block can end here.
+        bool skip_newline = valid_symbols[DEDENT];
+        if (!skip_newline) {
+            mark_end(scanner, lexer);
+        }
+        advance(scanner, lexer);
+        if (is_same && at_space(lexer)) {
+            if (c == '-' && valid_symbols[NEXT_ITEM]) {
+                if (block.type == BLOCK_MAPPING) {
+                    open_block(scanner, BLOCK_SEQUENCE, column);
+                }
+                return finish_here(scanner, lexer, NEXT_ITEM);
+            }
+            if (c == ':' && valid_symbols[NEXT_VALUE]) {
+                return finish_here(scanner, lexer, NEXT_VALUE);
+            }
+        }
+        if (is_marker && scan_document_marker(scanner, lexer)) {
+            if (valid_symbols[DEDENT]) {
+                return close_block(scanner, lexer);
+            }
+            return finish_here(scanner, lexer, c == '-' ? DOCUMENT_START : DOCUMENT_END);
+        }
+        if (is_same && is_unindented && valid_symbols[DEDENT]) {
+            return close_block(scanner, lexer); // a key that starts with a dash
+        }
+        if (!(is_same && valid_symbols[NEWLINE]) && !(is_deeper && valid_symbols[INDENT])) {
+            return false;
+        }
+        finish(scanner, lexer, is_same ? NEWLINE : INDENT);
+        scanner->skip_newline = skip_newline;
+        return true;
+    }
+
+    if (c == '%' && column == 0 && valid_symbols[YAML_DIRECTIVE_BEGIN]) {
+        return scan_directive(scanner, lexer);
+    }
+    if (is_same && valid_symbols[NEWLINE]) {
+        return finish_here(scanner, lexer, NEWLINE);
+    }
+    if (is_deeper && valid_symbols[INDENT]) {
+        finish_here(scanner, lexer, INDENT);
+        scanner->indent_has_tab = space.has_tab;
+        return true;
+    }
     return false;
 }
 
-static bool scn_dqt_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (!is_nb_double_char(lexer->lookahead)) {
-        return false;
-    }
-    if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
-        mrk_end(scanner, lexer);
-        RET_SYM(scanner->cur_chr == '-' ? S_DRS_END : S_DOC_END);
-    }
-    while (is_nb_double_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
-}
+// Scans any other token.
+static bool scan_token(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, Space space) {
+    int32_t block_column = array_back(&scanner->blocks)->column;
+    int32_t c = lexer->lookahead;
+    int32_t column = scanner->column;
+    bool is_flow = scanner->flow_depth > 0;
+    bool after_tab = space.has_tab || scanner->indent_has_tab;
 
-static bool scn_sqt_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (!is_nb_single_char(lexer->lookahead)) {
-        return false;
-    }
-    if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
-        mrk_end(scanner, lexer);
-        RET_SYM(scanner->cur_chr == '-' ? S_DRS_END : S_DOC_END);
-    }
-    while (is_nb_single_char(lexer->lookahead)) {
-        adv(scanner, lexer);
-    }
-    mrk_end(scanner, lexer);
-    RET_SYM(result_symbol);
-}
-
-static bool scn_blk_str_bgn(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (lexer->lookahead != '|' && lexer->lookahead != '>') {
-        return false;
-    }
-    adv(scanner, lexer);
-    int16_t cur_ind = *array_back(&scanner->ind_len_stk);
-    int16_t ind = -1;
-    if (lexer->lookahead >= '1' && lexer->lookahead <= '9') {
-        ind = lexer->lookahead - '1';
-        adv(scanner, lexer);
-        if (lexer->lookahead == '+' || lexer->lookahead == '-') {
-            adv(scanner, lexer);
+    if (scanner->row == 0) {
+        if (valid_symbols[YAML_VERSION]) {
+            return scan_yaml_version(scanner, lexer);
         }
-    } else if (lexer->lookahead == '+' || lexer->lookahead == '-') {
-        adv(scanner, lexer);
-        if (lexer->lookahead >= '1' && lexer->lookahead <= '9') {
-            ind = lexer->lookahead - '1';
-            adv(scanner, lexer);
-        }
-    }
-    if (!is_wht(lexer->lookahead)) {
-        return false;
-    }
-    mrk_end(scanner, lexer);
-    if (ind != -1) {
-        ind += cur_ind;
-    } else {
-        ind = cur_ind;
-        while (is_wsp(lexer->lookahead)) {
-            adv(scanner, lexer);
-        }
-        if (lexer->lookahead == '#') {
-            adv(scanner, lexer);
-            while (!is_nwl(lexer->lookahead) && !lexer->eof(lexer)) {
-                adv(scanner, lexer);
+        if (valid_symbols[TAG_HANDLE]) {
+            if (c != '!') {
+                return false;
             }
+            advance(scanner, lexer);
+            return scan_tag_handle(scanner, lexer) && finish_here(scanner, lexer, TAG_HANDLE);
         }
-        if (is_nwl(lexer->lookahead)) {
-            adv_nwl(scanner, lexer);
+        if (valid_symbols[TAG_PREFIX]) {
+            return scan_tag_prefix(scanner, lexer);
         }
-        while (!lexer->eof(lexer)) {
-            if (lexer->lookahead == ' ') {
-                adv(scanner, lexer);
-            } else if (is_nwl(lexer->lookahead)) {
-                if (scanner->cur_col - 1 > ind) {
-                    ind = scanner->cur_col - 1;
+        if (valid_symbols[DIRECTIVE_PARAMETER]) {
+            while (is_nonspace(lexer->lookahead)) {
+                advance(scanner, lexer);
+            }
+            return scanner->column > column && finish_here(scanner, lexer, DIRECTIVE_PARAMETER);
+        }
+    }
+
+    switch (c) {
+        case '%':
+            return column == 0 && valid_symbols[YAML_DIRECTIVE_BEGIN] && scan_directive(scanner, lexer);
+        case '!':
+            start_key(scanner, column, after_tab);
+            return valid_symbols[TAG] && scan_tag(scanner, lexer);
+        case '&':
+            start_key(scanner, column, after_tab);
+            return valid_symbols[ANCHOR_BEGIN] && scan_anchor(scanner, lexer, ANCHOR_BEGIN);
+        case '*':
+            start_key(scanner, column, after_tab);
+            return valid_symbols[ALIAS_BEGIN] && scan_anchor(scanner, lexer, ALIAS_BEGIN);
+        case '|':
+            return valid_symbols[LITERAL_BEGIN] && scan_block_scalar_header(scanner, lexer, LITERAL_BEGIN);
+        case '>':
+            return valid_symbols[FOLDED_BEGIN] && scan_block_scalar_header(scanner, lexer, FOLDED_BEGIN);
+
+        case '"':
+        case '\'': {
+            TokenType token = c == '"' ? DOUBLE_QUOTE_BEGIN : SINGLE_QUOTE_BEGIN;
+            if (!valid_symbols[token]) {
+                return false;
+            }
+            start_key(scanner, column, after_tab);
+            advance(scanner, lexer);
+            return finish_here(scanner, lexer, token);
+        }
+
+        case '[':
+        case '{': {
+            TokenType token = c == '[' ? FLOW_SEQUENCE_BEGIN : FLOW_MAPPING_BEGIN;
+            if (!valid_symbols[token]) {
+                return false;
+            }
+            start_key(scanner, column, after_tab);
+            scanner->flow_depth++;
+            advance(scanner, lexer);
+            return finish_here(scanner, lexer, token);
+        }
+
+        case ']':
+        case '}': {
+            TokenType token = c == ']' ? FLOW_SEQUENCE_END : FLOW_MAPPING_END;
+            if (!valid_symbols[token] || !is_flow) {
+                return false;
+            }
+            scanner->flow_depth--;
+            advance(scanner, lexer);
+            return finish_json_like(scanner, lexer, token);
+        }
+
+        case ',':
+            advance(scanner, lexer);
+            return valid_symbols[FLOW_SEPARATOR] && finish_here(scanner, lexer, FLOW_SEPARATOR);
+
+        case '?':
+            advance(scanner, lexer);
+            if (!at_space(lexer)) {
+                break;
+            }
+            if (is_flow) {
+                return valid_symbols[FLOW_KEY] && finish_here(scanner, lexer, FLOW_KEY);
+            }
+            if (!valid_symbols[EXPLICIT_KEY]) {
+                return false;
+            }
+            if (column != block_column) {
+                if (after_tab) {
+                    return false;
                 }
-                adv_nwl(scanner, lexer);
-            } else {
-                if (scanner->cur_col - 1 > ind) {
-                    ind = scanner->cur_col - 1;
+                open_block(scanner, BLOCK_MAPPING, column);
+            }
+            return finish_here(scanner, lexer, EXPLICIT_KEY);
+
+        case ':':
+            advance(scanner, lexer);
+            if (is_flow) {
+                bool is_same_line = scanner->row == 0 && valid_symbols[FLOW_VALUE_SAME_LINE];
+                if ((is_same_line || valid_symbols[FLOW_VALUE]) &&
+                    (at_space(lexer) || scanner->is_json_like || lexer->lookahead == ',' || lexer->lookahead == ']' ||
+                     lexer->lookahead == '}')) {
+                    return finish_here(scanner, lexer, is_same_line ? FLOW_VALUE_SAME_LINE : FLOW_VALUE);
                 }
                 break;
             }
-        }
-    }
-    PUSH_IND(IND_STR, ind);
-    RET_SYM(result_symbol);
-}
+            if (!at_space(lexer)) {
+                break;
+            }
+            if (valid_symbols[IMPLICIT_VALUE] && scanner->has_key && scanner->key_row == 0 && scanner->row == 0) {
+                if (scanner->key_column != block_column) {
+                    if (scanner->key_after_tab) {
+                        return false;
+                    }
+                    open_block(scanner, BLOCK_MAPPING, scanner->key_column);
+                }
+                return finish_here(scanner, lexer, IMPLICIT_VALUE);
+            }
+            if (!valid_symbols[FIRST_VALUE]) {
+                return false;
+            }
+            if (column != block_column) {
+                if (after_tab) {
+                    return false;
+                }
+                open_block(scanner, BLOCK_MAPPING, column);
+            }
+            return finish_here(scanner, lexer, FIRST_VALUE);
 
-static bool scn_blk_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_symbol) {
-    if (!is_ns_char(lexer->lookahead)) {
-        return false;
-    }
-    if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
-        POP_IND();
-        RET_SYM(BL);
-    }
-    mrk_end(scanner, lexer);
-    for (;;) {
-        if (is_ns_char(lexer->lookahead)) {
-            adv(scanner, lexer);
-            while (is_ns_char(lexer->lookahead)) {
-                adv(scanner, lexer);
+        case '-':
+        case '.': {
+            bool is_marker = column == 0;
+            advance(scanner, lexer);
+            if (c == '-' && !is_flow && at_space(lexer)) {
+                if (!valid_symbols[FIRST_ITEM] || after_tab) {
+                    return false;
+                }
+                open_block(scanner, BLOCK_SEQUENCE, column);
+                return finish_here(scanner, lexer, FIRST_ITEM);
             }
-            mrk_end(scanner, lexer);
-        }
-        if (is_wsp(lexer->lookahead)) {
-            adv(scanner, lexer);
-            while (is_wsp(lexer->lookahead)) {
-                adv(scanner, lexer);
+            if (is_marker && scan_document_marker(scanner, lexer)) {
+                return finish_here(scanner, lexer, c == '-' ? DOCUMENT_START : DOCUMENT_END);
             }
-        } else {
             break;
         }
+
+        default:
+            break;
     }
-    RET_SYM(result_symbol);
-}
 
-static ScanStatus scn_pln_cnt(Scanner *scanner, TSLexer *lexer, bool (*is_plain_safe)(int32_t)) {
-    bool is_cur_saf = is_plain_safe(scanner->cur_chr);
-    bool is_lka_wsp = is_wsp(lexer->lookahead);
-    bool is_lka_saf = is_plain_safe(lexer->lookahead);
-    if (is_lka_saf || is_lka_wsp) {
-        for (;;) {
-            if (is_lka_saf && lexer->lookahead != '#' && lexer->lookahead != ':') {
-                adv(scanner, lexer);
-                mrk_end(scanner, lexer);
-                scanner->sch_stt = adv_sch_stt(scanner->sch_stt, scanner->cur_chr, &scanner->rlt_sch);
-            } else if (is_cur_saf && lexer->lookahead == '#') {
-                adv(scanner, lexer);
-                mrk_end(scanner, lexer);
-                scanner->sch_stt = adv_sch_stt(scanner->sch_stt, scanner->cur_chr, &scanner->rlt_sch);
-            } else if (is_lka_wsp) {
-                adv(scanner, lexer);
-                scanner->sch_stt = adv_sch_stt(scanner->sch_stt, scanner->cur_chr, &scanner->rlt_sch);
-            } else if (lexer->lookahead == ':') {
-                adv(scanner, lexer); // check later
-            } else {
-                break;
-            }
-
-            is_cur_saf = is_lka_saf;
-            is_lka_wsp = is_wsp(lexer->lookahead);
-            is_lka_saf = is_plain_safe(lexer->lookahead);
-
-            if (scanner->cur_chr == ':') {
-                if (is_lka_saf) {
-                    mrk_end(scanner, lexer);
-                    scanner->sch_stt = adv_sch_stt(scanner->sch_stt, scanner->cur_chr, &scanner->rlt_sch);
-                } else {
-                    return SCN_FAIL;
-                }
-            }
-        }
-    } else {
-        return SCN_STOP;
+    if (!valid_symbols[PLAIN_STRING]) {
+        return false;
     }
-    return SCN_SUCC;
+    start_key(scanner, column, after_tab);
+    return scan_plain(scanner, lexer, c, column);
 }
 
 static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
-    init(scanner);
-    mrk_end(scanner, lexer);
+    const bool is_recovering = valid_symbols[ERROR_RECOVERY];
+    const int32_t end_column = scanner->column;
+    scanner->row = 0;
+    scanner->key_row = 0;
+    scanner->previous = 0;
+    mark_end(scanner, lexer);
 
-    // during error recovery, all symbols are valid
-    bool in_err_rec = valid_symbols[ERR_REC];
-    bool in_blk_str = valid_symbols[BR_BLK_STR_CTN] && !in_err_rec;
-    bool allow_comment = in_err_rec || !(valid_symbols[R_DQT_STR_CTN] || valid_symbols[BR_DQT_STR_CTN] ||
-                                         valid_symbols[R_SQT_STR_CTN] || valid_symbols[BR_SQT_STR_CTN]);
-    int16_t *ind_ptr = scanner->ind_len_stk.contents + scanner->ind_len_stk.size - 1;
-    int16_t *ind_end = scanner->ind_len_stk.contents - 1;
-    int16_t cur_ind = *ind_ptr--;
-    int16_t prt_ind = ind_ptr == ind_end ? -1 : *ind_ptr;
-    int16_t cur_ind_typ = *array_back(&scanner->ind_typ_stk);
+    if (!is_recovering) {
+        if (valid_symbols[DOUBLE_QUOTE_END] || valid_symbols[SINGLE_QUOTE_END]) {
+            return scan_quoted(scanner, lexer, valid_symbols[DOUBLE_QUOTE_END]);
+        }
+        if (valid_symbols[ANCHOR_NAME]) {
+            while (is_anchor_char(lexer->lookahead)) {
+                advance(scanner, lexer);
+            }
+            return finish_here(scanner, lexer, ANCHOR_NAME);
+        }
+    }
 
-    bool has_tab_ind = false;
-    int32_t leading_spaces = 0;
-
-    for (;;) {
+    Space space = {0, false};
+    for (;; lexer->advance(lexer, true)) {
         if (lexer->lookahead == ' ') {
-            if (!has_tab_ind) {
-                leading_spaces++;
-            }
-            skp(scanner, lexer);
+            space.indent += !space.has_tab;
+            scanner->column++;
         } else if (lexer->lookahead == '\t') {
-            has_tab_ind = true;
-            skp(scanner, lexer);
-        } else if (is_nwl(lexer->lookahead)) {
-            has_tab_ind = false;
-            leading_spaces = 0;
-            skp_nwl(scanner, lexer);
-        } else if (allow_comment && lexer->lookahead == '#') {
-            if (in_blk_str && valid_symbols[BL] && scanner->cur_row != scanner->row && scanner->cur_col <= cur_ind) {
-                POP_IND();
-                RET_SYM(BL);
-            }
-            if (in_blk_str
-                    ? scanner->cur_row == scanner->row
-                    : scanner->cur_col == 0 || scanner->cur_row != scanner->row || scanner->cur_col > scanner->col) {
-                adv(scanner, lexer);
-                while (!is_nwl(lexer->lookahead) && !lexer->eof(lexer)) {
-                    adv(scanner, lexer);
-                }
-                mrk_end(scanner, lexer);
-                RET_SYM(COMMENT);
-            } else {
-                break;
-            }
+            space.has_tab = true;
+            scanner->column++;
+        } else if (is_newline(lexer->lookahead)) {
+            space = (Space){0, false};
+            scanner->row++;
+            scanner->column = 0;
         } else {
             break;
         }
     }
 
+    bool is_new_line = scanner->row > 0;
+    bool is_block_scalar = array_back(&scanner->blocks)->type == BLOCK_SCALAR;
+
     if (lexer->eof(lexer)) {
-        if (valid_symbols[BL]) {
-            mrk_end(scanner, lexer);
-            POP_IND();
-            RET_SYM(BL)
+        // the remaining blocks extend to the end of the file
+        mark_end(scanner, lexer);
+        if (valid_symbols[DEDENT]) {
+            return close_block(scanner, lexer);
         }
-        if (valid_symbols[END_OF_FILE]) {
-            mrk_end(scanner, lexer);
-            RET_SYM(END_OF_FILE)
-        }
-        return false;
+        return valid_symbols[END_OF_FILE] && finish(scanner, lexer, END_OF_FILE);
+    }
+    // In a block scalar, only the header can be followed by a comment.
+    if (lexer->lookahead == '#' &&
+        (is_block_scalar ? !is_new_line : is_new_line || scanner->column == 0 || scanner->column > end_column)) {
+        return scan_comment(scanner, lexer);
     }
 
-    int32_t bgn_row = scanner->cur_row;
-    int32_t bgn_col = scanner->cur_col;
-    int32_t bgn_chr = lexer->lookahead;
-
-    if (valid_symbols[BL] && bgn_col <= cur_ind && !has_tab_ind) {
-        if (cur_ind == prt_ind && cur_ind_typ == IND_SEQ ? bgn_col < cur_ind || lexer->lookahead != '-'
-                                                         : bgn_col <= prt_ind || cur_ind_typ == IND_STR) {
-            POP_IND();
-            RET_SYM(BL);
-        }
-    }
-
-    bool has_nwl = scanner->cur_row > scanner->row;
-    bool is_r = !has_nwl;
-    bool is_br = has_nwl && leading_spaces > cur_ind;
-    bool is_b = has_nwl && leading_spaces == cur_ind && !has_tab_ind;
-    bool is_s = bgn_col == 0;
-
-    if (in_err_rec) {
-        // skip the rest of the line and resynchronize at the start of the next one
-        if (is_r) {
+    bool needs_layout = is_new_line && !scanner->skip_newline;
+    if (is_recovering) {
+        // Skip the rest of the line and close all flow collections to continue with the next line.
+        if (!needs_layout) {
             return false;
         }
-    } else {
-        if (valid_symbols[R_DIR_YML_VER] && is_r) {
-            return scn_dir_yml_ver(scanner, lexer, R_DIR_YML_VER);
-        }
-        if (valid_symbols[R_DIR_TAG_HDL] && is_r) {
-            return scn_dir_tag_hdl(scanner, lexer, R_DIR_TAG_HDL);
-        }
-        if (valid_symbols[R_DIR_TAG_PFX] && is_r) {
-            return scn_dir_tag_pfx(scanner, lexer, R_DIR_TAG_PFX);
-        }
-        if (valid_symbols[R_DIR_RSV_PRM] && is_r) {
-            return scn_dir_rsv_prm(scanner, lexer, R_DIR_RSV_PRM);
-        }
-        if (valid_symbols[BR_BLK_STR_CTN] && is_br && scn_blk_str_cnt(scanner, lexer, BR_BLK_STR_CTN)) {
-            return true;
-        }
-
-        if ((valid_symbols[R_DQT_STR_CTN] && is_r && scn_dqt_str_cnt(scanner, lexer, R_DQT_STR_CTN)) ||
-            (valid_symbols[BR_DQT_STR_CTN] && is_br && scn_dqt_str_cnt(scanner, lexer, BR_DQT_STR_CTN))) {
-            return true;
-        }
-
-        if ((valid_symbols[R_SQT_STR_CTN] && is_r && scn_sqt_str_cnt(scanner, lexer, R_SQT_STR_CTN)) ||
-            (valid_symbols[BR_SQT_STR_CTN] && is_br && scn_sqt_str_cnt(scanner, lexer, BR_SQT_STR_CTN))) {
-            return true;
-        }
-
-        if (valid_symbols[R_ACR_CTN] && is_r) {
-            return scn_acr_ctn(scanner, lexer, R_ACR_CTN);
-        }
-        if (valid_symbols[R_ALS_CTN] && is_r) {
-            return scn_als_ctn(scanner, lexer, R_ALS_CTN);
-        }
+        scanner->flow_depth = 0;
     }
-
-    if (lexer->lookahead == '%') {
-        if (valid_symbols[S_DIR_YML_BGN] && is_s) {
-            return scn_dir_bgn(scanner, lexer);
+    if (needs_layout && scanner->flow_depth == 0) {
+        if (is_block_scalar && !is_recovering) {
+            return scan_block_scalar(scanner, lexer, valid_symbols, space);
         }
-    } else if (lexer->lookahead == '*') {
-        if (valid_symbols[R_ALS_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            return scn_als_bgn(scanner, lexer, R_ALS_BGN);
-        }
-        if (valid_symbols[BR_ALS_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            return scn_als_bgn(scanner, lexer, BR_ALS_BGN);
-        }
-        if (valid_symbols[B_ALS_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            return scn_als_bgn(scanner, lexer, B_ALS_BGN);
-        }
-    } else if (lexer->lookahead == '&') {
-        if (valid_symbols[R_ACR_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            return scn_acr_bgn(scanner, lexer, R_ACR_BGN);
-        }
-        if (valid_symbols[BR_ACR_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            return scn_acr_bgn(scanner, lexer, BR_ACR_BGN);
-        }
-        if (valid_symbols[B_ACR_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            return scn_acr_bgn(scanner, lexer, B_ACR_BGN);
-        }
-    } else if (lexer->lookahead == '!') {
-        if (valid_symbols[R_TAG] && is_r) {
-            MAY_UPD_IMP_COL();
-            return scn_tag(scanner, lexer, R_TAG);
-        }
-        if (valid_symbols[BR_TAG] && is_br) {
-            MAY_UPD_IMP_COL();
-            return scn_tag(scanner, lexer, BR_TAG);
-        }
-        if (valid_symbols[B_TAG] && is_b) {
-            MAY_UPD_IMP_COL();
-            return scn_tag(scanner, lexer, B_TAG);
-        }
-    } else if (lexer->lookahead == '[') {
-        if (valid_symbols[R_FLW_SEQ_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_SEQ_BGN)
-        }
-        if (valid_symbols[BR_FLW_SEQ_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_SEQ_BGN)
-        }
-        if (valid_symbols[B_FLW_SEQ_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_FLW_SEQ_BGN)
-        }
-    } else if (lexer->lookahead == ']') {
-        if (valid_symbols[R_FLW_SEQ_END] && is_r) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_SEQ_END)
-        }
-        if (valid_symbols[BR_FLW_SEQ_END] && is_br) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_SEQ_END)
-        }
-        if (valid_symbols[B_FLW_SEQ_END] && is_b) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_FLW_SEQ_END)
-        }
-    } else if (lexer->lookahead == '{') {
-        if (valid_symbols[R_FLW_MAP_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_MAP_BGN)
-        }
-        if (valid_symbols[BR_FLW_MAP_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_MAP_BGN)
-        }
-        if (valid_symbols[B_FLW_MAP_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_FLW_MAP_BGN)
-        }
-    } else if (lexer->lookahead == '}') {
-        if (valid_symbols[R_FLW_MAP_END] && is_r) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_MAP_END)
-        }
-        if (valid_symbols[BR_FLW_MAP_END] && is_br) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_MAP_END)
-        }
-        if (valid_symbols[B_FLW_MAP_END] && is_b) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_FLW_MAP_END)
-        }
-    } else if (lexer->lookahead == ',') {
-        if (valid_symbols[R_FLW_SEP_BGN] && is_r) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_SEP_BGN)
-        }
-        if (valid_symbols[BR_FLW_SEP_BGN] && is_br) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_SEP_BGN)
-        }
-    } else if (lexer->lookahead == '"') {
-        if (valid_symbols[R_DQT_STR_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_DQT_STR_BGN)
-        }
-        if (valid_symbols[BR_DQT_STR_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_DQT_STR_BGN)
-        }
-        if (valid_symbols[B_DQT_STR_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_DQT_STR_BGN)
-        }
-        if (valid_symbols[R_DQT_STR_END] && is_r) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_DQT_STR_END)
-        }
-        if (valid_symbols[BR_DQT_STR_END] && is_br) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_DQT_STR_END)
-        }
-    } else if (lexer->lookahead == '\'') {
-        if (valid_symbols[R_SQT_STR_BGN] && is_r) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_SQT_STR_BGN)
-        }
-        if (valid_symbols[BR_SQT_STR_BGN] && is_br) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_SQT_STR_BGN)
-        }
-        if (valid_symbols[B_SQT_STR_BGN] && is_b) {
-            MAY_UPD_IMP_COL();
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(B_SQT_STR_BGN)
-        }
-        if (valid_symbols[R_SQT_STR_END] && is_r) {
-            adv(scanner, lexer);
-            if (lexer->lookahead == '\'') {
-                adv(scanner, lexer);
-                mrk_end(scanner, lexer);
-                RET_SYM(R_SQT_ESC_SQT)
-            } else {
-                mrk_end(scanner, lexer);
-                RET_SYM(R_SQT_STR_END)
-            }
-        }
-        if (valid_symbols[BR_SQT_STR_END] && is_br) {
-            adv(scanner, lexer);
-            if (lexer->lookahead == '\'') {
-                adv(scanner, lexer);
-                mrk_end(scanner, lexer);
-                RET_SYM(BR_SQT_ESC_SQT)
-            } else {
-                mrk_end(scanner, lexer);
-                RET_SYM(BR_SQT_STR_END)
-            }
-        }
-    } else if (lexer->lookahead == '?') {
-        bool is_r_blk_key_bgn = valid_symbols[R_BLK_KEY_BGN] && is_r;
-        bool is_br_blk_key_bgn = valid_symbols[BR_BLK_KEY_BGN] && is_br;
-        bool is_b_blk_key_bgn = valid_symbols[B_BLK_KEY_BGN] && is_b;
-        bool is_r_flw_key_bgn = valid_symbols[R_FLW_KEY_BGN] && is_r;
-        bool is_br_flw_key_bgn = valid_symbols[BR_FLW_KEY_BGN] && is_br;
-        if (is_r_blk_key_bgn || is_br_blk_key_bgn || is_b_blk_key_bgn || is_r_flw_key_bgn || is_br_flw_key_bgn) {
-            adv(scanner, lexer);
-            if (is_wht(lexer->lookahead)) {
-                mrk_end(scanner, lexer);
-                if (is_r_blk_key_bgn) {
-                    PUSH_BGN_IND(IND_MAP);
-                    RET_SYM(R_BLK_KEY_BGN);
-                }
-                if (is_br_blk_key_bgn) {
-                    PUSH_BGN_IND(IND_MAP);
-                    RET_SYM(BR_BLK_KEY_BGN);
-                }
-                if (is_b_blk_key_bgn)
-                    RET_SYM(B_BLK_KEY_BGN);
-                if (is_r_flw_key_bgn)
-                    RET_SYM(R_FLW_KEY_BGN);
-                if (is_br_flw_key_bgn)
-                    RET_SYM(BR_FLW_KEY_BGN);
-            }
-        }
-    } else if (lexer->lookahead == ':') {
-        if (valid_symbols[R_FLW_JSV_BGN] && is_r) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(R_FLW_JSV_BGN);
-        }
-        if (valid_symbols[BR_FLW_JSV_BGN] && is_br) {
-            adv(scanner, lexer);
-            mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_JSV_BGN);
-        }
-        bool is_r_blk_val_bgn = valid_symbols[R_BLK_VAL_BGN] && is_r;
-        bool is_br_blk_val_bgn = valid_symbols[BR_BLK_VAL_BGN] && is_br;
-        bool is_b_blk_val_bgn = valid_symbols[B_BLK_VAL_BGN] && is_b;
-        bool is_r_blk_imp_bgn = valid_symbols[R_BLK_IMP_BGN] && is_r;
-        bool is_r_flw_njv_bgn = valid_symbols[R_FLW_NJV_BGN] && is_r;
-        bool is_br_flw_njv_bgn = valid_symbols[BR_FLW_NJV_BGN] && is_br;
-        if (is_r_blk_val_bgn || is_br_blk_val_bgn || is_b_blk_val_bgn || is_r_blk_imp_bgn || is_r_flw_njv_bgn ||
-            is_br_flw_njv_bgn) {
-            adv(scanner, lexer);
-            bool is_lka_wht = is_wht(lexer->lookahead);
-            if (is_lka_wht) {
-                if (is_r_blk_val_bgn) {
-                    PUSH_BGN_IND(IND_MAP);
-                    mrk_end(scanner, lexer);
-                    RET_SYM(R_BLK_VAL_BGN);
-                }
-                if (is_br_blk_val_bgn) {
-                    PUSH_BGN_IND(IND_MAP);
-                    mrk_end(scanner, lexer);
-                    RET_SYM(BR_BLK_VAL_BGN);
-                }
-                if (is_b_blk_val_bgn) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(B_BLK_VAL_BGN);
-                }
-                if (is_r_blk_imp_bgn) {
-                    MAY_PUSH_IMP_IND();
-                    mrk_end(scanner, lexer);
-                    RET_SYM(R_BLK_IMP_BGN);
-                }
-            }
-            if (is_lka_wht || lexer->lookahead == ',' || lexer->lookahead == ']' || lexer->lookahead == '}') {
-                if (is_r_flw_njv_bgn) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(R_FLW_NJV_BGN);
-                }
-                if (is_br_flw_njv_bgn) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(BR_FLW_NJV_BGN);
-                }
-            }
-        }
-    } else if (lexer->lookahead == '-') {
-        bool is_r_blk_seq_bgn = valid_symbols[R_BLK_SEQ_BGN] && is_r;
-        bool is_br_blk_seq_bgn = valid_symbols[BR_BLK_SEQ_BGN] && is_br;
-        bool is_b_blk_seq_bgn = valid_symbols[B_BLK_SEQ_BGN] && is_b;
-        bool is_s_drs_end = is_s;
-        if (is_r_blk_seq_bgn || is_br_blk_seq_bgn || is_b_blk_seq_bgn || is_s_drs_end) {
-            adv(scanner, lexer);
-            if (is_wht(lexer->lookahead)) {
-                if (is_r_blk_seq_bgn) {
-                    PUSH_BGN_IND(IND_SEQ);
-                    mrk_end(scanner, lexer);
-                    RET_SYM(R_BLK_SEQ_BGN)
-                }
-                if (is_br_blk_seq_bgn) {
-                    PUSH_BGN_IND(IND_SEQ);
-                    mrk_end(scanner, lexer);
-                    RET_SYM(BR_BLK_SEQ_BGN)
-                }
-                if (is_b_blk_seq_bgn) {
-                    MAY_PUSH_SPC_SEQ_IND();
-                    mrk_end(scanner, lexer);
-                    RET_SYM(B_BLK_SEQ_BGN)
-                }
-            } else if (lexer->lookahead == '-' && is_s_drs_end) {
-                adv(scanner, lexer);
-                if (lexer->lookahead == '-') {
-                    adv(scanner, lexer);
-                    if (is_wht(lexer->lookahead)) {
-                        if (valid_symbols[BL]) {
-                            POP_IND();
-                            RET_SYM(BL);
-                        }
-                        mrk_end(scanner, lexer);
-                        RET_SYM(S_DRS_END);
-                    }
-                }
-            }
-            if (is_b_blk_seq_bgn && valid_symbols[BL] && cur_ind == prt_ind && cur_ind_typ == IND_SEQ) {
-                // not another item, but a key starting with '-' on the level of the parent mapping
-                POP_IND();
-                RET_SYM(BL);
-            }
-        }
-    } else if (lexer->lookahead == '.') {
-        if (is_s) {
-            adv(scanner, lexer);
-            if (lexer->lookahead == '.') {
-                adv(scanner, lexer);
-                if (lexer->lookahead == '.') {
-                    adv(scanner, lexer);
-                    if (is_wht(lexer->lookahead)) {
-                        if (valid_symbols[BL]) {
-                            POP_IND();
-                            RET_SYM(BL);
-                        }
-                        mrk_end(scanner, lexer);
-                        RET_SYM(S_DOC_END);
-                    }
-                }
-            }
-        }
-    } else if (lexer->lookahead == '\\') {
-        bool is_r_dqt_esc_nwl = valid_symbols[R_DQT_ESC_NWL] && is_r;
-        bool is_br_dqt_esc_nwl = valid_symbols[BR_DQT_ESC_NWL] && is_br;
-        bool is_r_dqt_esc_seq = valid_symbols[R_DQT_ESC_SEQ] && is_r;
-        bool is_br_dqt_esc_seq = valid_symbols[BR_DQT_ESC_SEQ] && is_br;
-        if (is_r_dqt_esc_nwl || is_br_dqt_esc_nwl || is_r_dqt_esc_seq || is_br_dqt_esc_seq) {
-            adv(scanner, lexer);
-            if (is_nwl(lexer->lookahead)) {
-                if (is_r_dqt_esc_nwl) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(R_DQT_ESC_NWL)
-                }
-                if (is_br_dqt_esc_nwl) {
-                    mrk_end(scanner, lexer);
-                    RET_SYM(BR_DQT_ESC_NWL)
-                }
-            }
-            if (is_r_dqt_esc_seq) {
-                return scn_dqt_esc_seq(scanner, lexer, R_DQT_ESC_SEQ);
-            }
-            if (is_br_dqt_esc_seq) {
-                return scn_dqt_esc_seq(scanner, lexer, BR_DQT_ESC_SEQ);
-            }
+        return scan_layout(scanner, lexer, valid_symbols, space);
+    }
+    if (needs_layout) {
+        // Flow collections must be indented, except for the closing bracket.
+        int32_t column = array_back(&scanner->blocks)->column;
+        bool is_closing = lexer->lookahead == ']' || lexer->lookahead == '}';
+        if (space.indent <= column && !(is_closing && space.indent == column && !space.has_tab)) {
             return false;
         }
-    } else if (lexer->lookahead == '|') {
-        if (valid_symbols[R_BLK_LIT_BGN] && is_r) {
-            return scn_blk_str_bgn(scanner, lexer, R_BLK_LIT_BGN);
-        }
-        if (valid_symbols[BR_BLK_LIT_BGN] && is_br) {
-            return scn_blk_str_bgn(scanner, lexer, BR_BLK_LIT_BGN);
-        }
-    } else if (lexer->lookahead == '>') {
-        if (valid_symbols[R_BLK_FLD_BGN] && is_r) {
-            return scn_blk_str_bgn(scanner, lexer, R_BLK_FLD_BGN);
-        }
-        if (valid_symbols[BR_BLK_FLD_BGN] && is_br) {
-            return scn_blk_str_bgn(scanner, lexer, BR_BLK_FLD_BGN);
-        }
     }
-
-    bool maybe_sgl_pln_blk = (valid_symbols[R_SGL_PLN_STR_BLK] && is_r) ||
-                             (valid_symbols[BR_SGL_PLN_STR_BLK] && is_br) || (valid_symbols[B_SGL_PLN_STR_BLK] && is_b);
-    bool maybe_sgl_pln_flw = (valid_symbols[R_SGL_PLN_STR_FLW] && is_r) || (valid_symbols[BR_SGL_PLN_STR_FLW] && is_br);
-    bool maybe_mtl_pln_blk = (valid_symbols[R_MTL_PLN_STR_BLK] && is_r) || (valid_symbols[BR_MTL_PLN_STR_BLK] && is_br);
-    bool maybe_mtl_pln_flw = (valid_symbols[R_MTL_PLN_STR_FLW] && is_r) || (valid_symbols[BR_MTL_PLN_STR_FLW] && is_br);
-
-    if (maybe_sgl_pln_blk || maybe_sgl_pln_flw || maybe_mtl_pln_blk || maybe_mtl_pln_flw) {
-        bool is_in_blk = maybe_sgl_pln_blk || maybe_mtl_pln_blk;
-        bool (*is_plain_safe)(int32_t) = is_in_blk ? is_plain_safe_in_block : is_plain_safe_in_flow;
-        if (scanner->cur_col - bgn_col == 0) {
-            adv(scanner, lexer);
-        }
-        if (scanner->cur_col - bgn_col == 1) {
-            bool is_plain_first =
-                (is_ns_char(bgn_chr) && !is_c_indicator(bgn_chr)) ||
-                ((bgn_chr == '-' || bgn_chr == '?' || bgn_chr == ':') && is_plain_safe(lexer->lookahead));
-            if (!is_plain_first) {
-                return false;
-            }
-            scanner->sch_stt = adv_sch_stt(scanner->sch_stt, scanner->cur_chr, &scanner->rlt_sch);
-        } else {
-            // no need to check the following cases:
-            // ..X
-            // ...X
-            // --X
-            // ---X
-            // X: lookahead
-            scanner->sch_stt = SCH_STT_FRZ; // must be RS_STR
-        }
-
-        mrk_end(scanner, lexer);
-
-        for (;;) {
-            if (!is_nwl(lexer->lookahead)) {
-                if (scn_pln_cnt(scanner, lexer, is_plain_safe) != SCN_SUCC) {
-                    break;
-                }
-            }
-            if (!is_nwl(lexer->lookahead)) {
-                break;
-            }
-            for (;;) {
-                if (is_nwl(lexer->lookahead)) {
-                    adv_nwl(scanner, lexer);
-                } else if (is_wsp(lexer->lookahead)) {
-                    adv(scanner, lexer);
-                } else {
-                    break;
-                }
-            }
-            if (lexer->eof(lexer) || scanner->cur_col <= cur_ind) {
-                break;
-            }
-            if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
-                break;
-            }
-        }
-
-        if (scanner->end_row == bgn_row) {
-            if (maybe_sgl_pln_blk) {
-                MAY_UPD_IMP_COL();
-                RET_SYM(is_r ? SGL_PLN_SYM(R, BLK) : is_br ? SGL_PLN_SYM(BR, BLK) : SGL_PLN_SYM(B, BLK));
-            }
-            if (maybe_sgl_pln_flw)
-                RET_SYM(is_r ? SGL_PLN_SYM(R, FLW) : SGL_PLN_SYM(BR, FLW));
-        } else {
-            if (maybe_mtl_pln_blk) {
-                MAY_UPD_IMP_COL();
-                RET_SYM(is_r ? R_MTL_PLN_STR_BLK : BR_MTL_PLN_STR_BLK);
-            }
-            if (maybe_mtl_pln_flw)
-                RET_SYM(is_r ? R_MTL_PLN_STR_FLW : BR_MTL_PLN_STR_FLW);
-        }
-
-        return false;
-    }
-
-    return !valid_symbols[ERR_REC];
+    return scan_token(scanner, lexer, valid_symbols, space);
 }
 
-void *tree_sitter_yaml_external_scanner_create() {
+// Serialization
+//
+// Most blocks are indented by only a few columns more than their parent, so they fit into a single byte: two bits
+// for the type and six bits for the difference. This allows about 1000 nested blocks.
+
+#define HEADER_SIZE (1 + 3 * sizeof(int32_t))
+#define MAX_BLOCK_SIZE (1 + sizeof(int32_t))
+#define ABSOLUTE_COLUMN 0x3f
+
+static unsigned serialize(Scanner *scanner, char *buffer) {
+    unsigned size = 0;
+    buffer[size++] = (char)(scanner->has_key | scanner->key_after_tab << 1 | scanner->indent_has_tab << 2 |
+                            scanner->is_json_like << 3 | scanner->skip_newline << 4);
+    memcpy(&buffer[size], &scanner->column, sizeof(int32_t));
+    size += sizeof(int32_t);
+    memcpy(&buffer[size], &scanner->key_column, sizeof(int32_t));
+    size += sizeof(int32_t);
+    memcpy(&buffer[size], &scanner->flow_depth, sizeof(uint32_t));
+    size += sizeof(uint32_t);
+
+    int32_t parent = array_get(&scanner->blocks, 0)->column;
+    for (uint32_t i = 1; i < scanner->blocks.size; i++) {
+        Block block = *array_get(&scanner->blocks, i);
+        int32_t difference = block.column - parent;
+        bool is_absolute = difference < 0 || difference >= ABSOLUTE_COLUMN;
+        // anything nested deeper than the buffer allows is dropped
+        if (size + (is_absolute ? MAX_BLOCK_SIZE : 1) > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+            break;
+        }
+        buffer[size++] = (char)((is_absolute ? ABSOLUTE_COLUMN : difference) << 2 | block.type);
+        if (is_absolute) {
+            memcpy(&buffer[size], &block.column, sizeof(int32_t));
+            size += sizeof(int32_t);
+        }
+        parent = block.column;
+    }
+    return size;
+}
+
+static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
+    scanner->blocks.size = 0;
+    open_block(scanner, BLOCK_ROOT, -1);
+
+    unsigned size = 0;
+    uint8_t flags = 0;
+    scanner->column = 0;
+    scanner->key_column = 0;
+    scanner->flow_depth = 0;
+    if (length >= HEADER_SIZE) {
+        flags = (uint8_t)buffer[size++];
+        memcpy(&scanner->column, &buffer[size], sizeof(int32_t));
+        size += sizeof(int32_t);
+        memcpy(&scanner->key_column, &buffer[size], sizeof(int32_t));
+        size += sizeof(int32_t);
+        memcpy(&scanner->flow_depth, &buffer[size], sizeof(uint32_t));
+        size += sizeof(uint32_t);
+    }
+    scanner->has_key = flags & 1;
+    scanner->key_after_tab = flags >> 1 & 1;
+    scanner->indent_has_tab = flags >> 2 & 1;
+    scanner->is_json_like = flags >> 3 & 1;
+    scanner->skip_newline = flags >> 4 & 1;
+
+    int32_t column = -1;
+    while (size < length) {
+        uint8_t entry = (uint8_t)buffer[size++];
+        if (entry >> 2 == ABSOLUTE_COLUMN) {
+            memcpy(&column, &buffer[size], sizeof(int32_t));
+            size += sizeof(int32_t);
+        } else {
+            column += entry >> 2;
+        }
+        open_block(scanner, (BlockType)(entry & 3), column);
+    }
+}
+
+void *tree_sitter_yaml_external_scanner_create(void) {
     Scanner *scanner = ts_calloc(1, sizeof(Scanner));
     deserialize(scanner, NULL, 0);
     return scanner;
 }
 
 void tree_sitter_yaml_external_scanner_destroy(void *payload) {
-    Scanner *scanner = (Scanner *)payload;
-    array_delete(&scanner->ind_len_stk);
-    array_delete(&scanner->ind_typ_stk);
+    Scanner *scanner = payload;
+    array_delete(&scanner->blocks);
     ts_free(scanner);
 }
 
 unsigned tree_sitter_yaml_external_scanner_serialize(void *payload, char *buffer) {
-    Scanner *scanner = (Scanner *)payload;
-    return serialize(scanner, buffer);
+    return serialize(payload, buffer);
 }
 
 void tree_sitter_yaml_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
-    Scanner *scanner = (Scanner *)payload;
-    deserialize(scanner, buffer, length);
+    deserialize(payload, buffer, length);
 }
 
 bool tree_sitter_yaml_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
-    Scanner *scanner = (Scanner *)payload;
-    return scan(scanner, lexer, valid_symbols);
+    return scan(payload, lexer, valid_symbols);
 }

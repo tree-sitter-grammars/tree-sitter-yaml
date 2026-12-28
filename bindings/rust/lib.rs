@@ -94,10 +94,19 @@ mod tests {
 
     #[test]
     fn test_deep_nesting() {
+        for depth in [250, 260, 400, 1000] {
+            let sequences = "- ".repeat(depth) + "x\n";
+            assert!(!parse(&sequences).root_node().has_error(), "{depth}");
+        }
+        let mappings: String = (0..400).map(|i| format!("{}k:\n", " ".repeat(i))).collect();
+        assert!(!parse(&mappings).root_node().has_error());
+        // blocks with a large indentation need more space
+        let mappings: String = (0..200).map(|i| format!("{}k:\n", " ".repeat(100 * i))).collect();
+        assert!(!parse(&mappings).root_node().has_error());
+
         // the scanner state must never exceed the serialization buffer
-        for depth in [250, 253, 254, 260, 1000] {
+        for depth in [1010, 1011, 1012, 5000] {
             parse(&("- ".repeat(depth) + "x\n"));
         }
-        assert!(!parse(&("- ".repeat(250) + "x\n")).root_node().has_error());
     }
 }
