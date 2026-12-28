@@ -48,4 +48,21 @@ mod tests {
             .set_language(&super::LANGUAGE.into())
             .expect("Error loading YAML parser");
     }
+
+    fn parse(code: &str) -> tree_sitter::Tree {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&super::LANGUAGE.into())
+            .expect("Error loading YAML parser");
+        parser.parse(code, None).unwrap()
+    }
+
+    #[test]
+    fn test_deep_nesting() {
+        // the scanner state must never exceed the serialization buffer
+        for depth in [250, 253, 254, 260, 1000] {
+            parse(&("- ".repeat(depth) + "x\n"));
+        }
+        assert!(!parse(&("- ".repeat(250) + "x\n")).root_node().has_error());
+    }
 }
