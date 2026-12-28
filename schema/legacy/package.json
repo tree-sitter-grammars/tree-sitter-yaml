@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "tree-sitter generate --abi=14",
+    "build": "tree-sitter generate --abi=15",
     "postbuild": "node ../update-schema.js legacy"
   }
 }
