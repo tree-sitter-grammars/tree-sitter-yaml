@@ -662,8 +662,6 @@ static bool scn_dqt_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
     if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
         mrk_end(scanner, lexer);
         RET_SYM(scanner->cur_chr == '-' ? S_DRS_END : S_DOC_END);
-    } else {
-        adv(scanner, lexer);
     }
     while (is_nb_double_char(lexer->lookahead)) {
         adv(scanner, lexer);
@@ -679,8 +677,6 @@ static bool scn_sqt_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
     if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
         mrk_end(scanner, lexer);
         RET_SYM(scanner->cur_chr == '-' ? S_DRS_END : S_DOC_END);
-    } else {
-        adv(scanner, lexer);
     }
     while (is_nb_single_char(lexer->lookahead)) {
         adv(scanner, lexer);
@@ -757,8 +753,6 @@ static bool scn_blk_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
     if (scanner->cur_col == 0 && scn_drs_doc_end(scanner, lexer)) {
         POP_IND();
         RET_SYM(BL);
-    } else {
-        adv(scanner, lexer);
     }
     mrk_end(scanner, lexer);
     for (;;) {

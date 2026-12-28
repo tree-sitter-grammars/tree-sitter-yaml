@@ -83,3 +83,46 @@ d: 2
           value: (flow_node
             (plain_scalar
               (integer_scalar))))))))
+
+==============================================
+Dash or dot at the start of a line in a scalar
+==============================================
+
+"a
+-"
+---
+"a
+.\"b"
+---
+'a
+--'
+--- |
+-
+--- >
+.
+...
+foo
+
+---
+
+(stream
+  (document
+    (flow_node
+      (double_quote_scalar)))
+  (document
+    (flow_node
+      (double_quote_scalar
+        (escape_sequence))))
+  (document
+    (flow_node
+      (single_quote_scalar)))
+  (document
+    (block_node
+      (block_scalar)))
+  (document
+    (block_node
+      (block_scalar)))
+  (document
+    (flow_node
+      (plain_scalar
+        (string_scalar)))))
