@@ -426,10 +426,10 @@ const yaml = grammar({
 
     // explicit flow pair
 
-    _r_flw_exp_par: $ => seq($._r_flw_key_bgn, optional(choice($._r_flw_imp_r_par, $._r_flw_imp_br_par, $._br_flw_imp_r_par, $._br_flw_imp_br_par))),
-    _br_flw_exp_par: $ => seq($._br_flw_key_bgn, optional(choice($._r_flw_imp_r_par, $._r_flw_imp_br_par, $._br_flw_imp_r_par, $._br_flw_imp_br_par))),
+    _r_flw_exp_par: $ => seq($._r_flw_key_bgn, optional(choice($._r_flw_imp_r_par, $._r_flw_imp_br_par, $._br_flw_imp_r_par, $._br_flw_imp_br_par, field('key', choice($._r_flw_val_flw, $._br_flw_val_flw)), $._r_flw_njl_ann_par, $._br_flw_njl_ann_par))),
+    _br_flw_exp_par: $ => seq($._br_flw_key_bgn, optional(choice($._r_flw_imp_r_par, $._r_flw_imp_br_par, $._br_flw_imp_r_par, $._br_flw_imp_br_par, field('key', choice($._r_flw_val_flw, $._br_flw_val_flw)), $._r_flw_njl_ann_par, $._br_flw_njl_ann_par))),
 
-    _r_sgl_flw_exp_par: $ => seq($._r_flw_key_bgn, optional($._r_sgl_flw_imp_par)),
+    _r_sgl_flw_exp_par: $ => seq($._r_flw_key_bgn, optional(choice($._r_sgl_flw_imp_par, field('key', $._r_sgl_flw_val_flw), $._r_sgl_flw_njl_ann_par))),
 
     // implicit flow pair
 
