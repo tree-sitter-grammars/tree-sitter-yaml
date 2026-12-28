@@ -146,19 +146,21 @@ typedef enum {
 #endif
 
 typedef struct {
-    int16_t row;
-    int16_t col;
-    int16_t blk_imp_row;
+    // Rows are relative to the end of the previous token, which keeps the
+    // serialized state independent of the position in the file.
+    int32_t row; // always 0 between tokens, not serialized
+    int32_t col;
+    int32_t blk_imp_row; // 0 if on the row of the previous token's end, otherwise -1
     int16_t blk_imp_col;
     int16_t blk_imp_tab;
     Array(int16_t) ind_typ_stk;
     Array(int16_t) ind_len_stk;
 
     // temp
-    int16_t end_row;
-    int16_t end_col;
-    int16_t cur_row;
-    int16_t cur_col;
+    int32_t end_row;
+    int32_t end_col;
+    int32_t cur_row;
+    int32_t cur_col;
     int32_t cur_chr;
     int8_t sch_stt;
     ResultSchema rlt_sch;
@@ -166,10 +168,8 @@ typedef struct {
 
 static unsigned serialize(Scanner *scanner, char *buffer) {
     size_t size = 0;
-    *(int16_t *)&buffer[size] = scanner->row;
-    size += sizeof(int16_t);
-    *(int16_t *)&buffer[size] = scanner->col;
-    size += sizeof(int16_t);
+    *(int32_t *)&buffer[size] = scanner->col;
+    size += sizeof(int32_t);
     *(int16_t *)&buffer[size] = scanner->blk_imp_row;
     size += sizeof(int16_t);
     *(int16_t *)&buffer[size] = scanner->blk_imp_col;
@@ -202,10 +202,8 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
     array_push(&scanner->ind_len_stk, -1);
     if (length > 0) {
         size_t size = 0;
-        scanner->row = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
-        scanner->col = *(int16_t *)&buffer[size];
-        size += sizeof(int16_t);
+        scanner->col = *(int32_t *)&buffer[size];
+        size += sizeof(int32_t);
         scanner->blk_imp_row = *(int16_t *)&buffer[size];
         size += sizeof(int16_t);
         scanner->blk_imp_col = *(int16_t *)&buffer[size];
@@ -263,7 +261,8 @@ static inline void init(Scanner *scanner) {
 }
 
 static inline void flush(Scanner *scanner) {
-    scanner->row = scanner->end_row;
+    scanner->blk_imp_row = scanner->blk_imp_row == scanner->end_row ? 0 : -1;
+    scanner->row = 0;
     scanner->col = scanner->end_col;
 }
 
@@ -839,7 +838,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     int16_t cur_ind_typ = *array_back(&scanner->ind_typ_stk);
 
     bool has_tab_ind = false;
-    int16_t leading_spaces = 0;
+    int32_t leading_spaces = 0;
 
     for (;;) {
         if (lexer->lookahead == ' ') {
@@ -889,8 +888,8 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         return false;
     }
 
-    int16_t bgn_row = scanner->cur_row;
-    int16_t bgn_col = scanner->cur_col;
+    int32_t bgn_row = scanner->cur_row;
+    int32_t bgn_col = scanner->cur_col;
     int32_t bgn_chr = lexer->lookahead;
 
     if (valid_symbols[BL] && bgn_col <= cur_ind && !has_tab_ind) {
