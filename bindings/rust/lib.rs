@@ -58,6 +58,23 @@ mod tests {
     }
 
     #[test]
+    fn test_many_lines() {
+        for newline in ["\n", "\r\n"] {
+            let code: String = (0..40_000).map(|i| format!("k{i}: {i}{newline}")).collect();
+            assert!(!parse(&code).root_node().has_error());
+        }
+    }
+
+    #[test]
+    fn test_long_lines() {
+        // a comment right where a 16-bit column would overflow
+        for length in 32_755..32_775 {
+            let code = format!("a: \"{}\" # c\nb: 1\n", "x".repeat(length));
+            assert!(!parse(&code).root_node().has_error());
+        }
+    }
+
+    #[test]
     fn test_deep_nesting() {
         // the scanner state must never exceed the serialization buffer
         for depth in [250, 253, 254, 260, 1000] {
