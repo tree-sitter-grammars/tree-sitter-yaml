@@ -9,8 +9,6 @@
 const yaml = grammar({
   name: 'yaml',
 
-  /* eslint-disable no-multi-spaces */
-  /* eslint-disable indent */
 
   externals: $ => [
     $._eof,
@@ -72,8 +70,6 @@ const yaml = grammar({
     $._err_rec,
   ],
 
-  /* eslint-enable no-multi-spaces */
-  /* eslint-enable indent */
 
   extras: $ => [$.comment],
 
