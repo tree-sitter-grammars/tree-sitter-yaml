@@ -775,7 +775,6 @@ static bool scn_blk_str_cnt(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
 }
 
 static ScanStatus scn_pln_cnt(Scanner *scanner, TSLexer *lexer, bool (*is_plain_safe)(int32_t)) {
-    bool is_cur_wsp = is_wsp(scanner->cur_chr);
     bool is_cur_saf = is_plain_safe(scanner->cur_chr);
     bool is_lka_wsp = is_wsp(lexer->lookahead);
     bool is_lka_saf = is_plain_safe(lexer->lookahead);
@@ -798,7 +797,6 @@ static ScanStatus scn_pln_cnt(Scanner *scanner, TSLexer *lexer, bool (*is_plain_
                 break;
             }
 
-            is_cur_wsp = is_lka_wsp;
             is_cur_saf = is_lka_saf;
             is_lka_wsp = is_wsp(lexer->lookahead);
             is_lka_saf = is_plain_safe(lexer->lookahead);
@@ -1018,7 +1016,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         if (valid_symbols[B_FLW_SEQ_END] && is_b) {
             adv(scanner, lexer);
             mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_SEQ_END)
+            RET_SYM(B_FLW_SEQ_END)
         }
     } else if (lexer->lookahead == '{') {
         if (valid_symbols[R_FLW_MAP_BGN] && is_r) {
@@ -1053,7 +1051,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         if (valid_symbols[B_FLW_MAP_END] && is_b) {
             adv(scanner, lexer);
             mrk_end(scanner, lexer);
-            RET_SYM(BR_FLW_MAP_END)
+            RET_SYM(B_FLW_MAP_END)
         }
     } else if (lexer->lookahead == ',') {
         if (valid_symbols[R_FLW_SEP_BGN] && is_r) {
