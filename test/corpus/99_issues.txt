@@ -277,3 +277,53 @@ d: 1
           value: (flow_node
             (plain_scalar
               (integer_scalar))))))))
+
+========================
+Tab after a plain scalar
+========================
+
+a: 1	# comment
+b: true	
+c: null 	
+d: [1.5	, x]
+
+---
+
+(stream
+  (document
+    (block_node
+      (block_mapping
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (plain_scalar
+              (integer_scalar))))
+        (comment)
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (plain_scalar
+              (boolean_scalar))))
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (plain_scalar
+              (null_scalar))))
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (flow_node
+            (flow_sequence
+              (flow_node
+                (plain_scalar
+                  (float_scalar)))
+              (flow_node
+                (plain_scalar
+                  (string_scalar))))))))))
