@@ -150,3 +150,43 @@ Block scalar header comment before deeply indented content
           (block_node
             (block_scalar
               (comment))))))))
+
+=====================================================
+Comment after a block scalar with leading blank lines
+=====================================================
+
+a: |
+
+    foo
+  # comment
+b: |
+
+c: |
+  
+   bar
+
+---
+
+(stream
+  (document
+    (block_node
+      (block_mapping
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (block_node
+            (block_scalar)))
+        (comment)
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (block_node
+            (block_scalar)))
+        (block_mapping_pair
+          key: (flow_node
+            (plain_scalar
+              (string_scalar)))
+          value: (block_node
+            (block_scalar)))))))

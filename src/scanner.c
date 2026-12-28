@@ -729,10 +729,9 @@ static bool scn_blk_str_bgn(Scanner *scanner, TSLexer *lexer, TSSymbol result_sy
             if (lexer->lookahead == ' ') {
                 adv(scanner, lexer);
             } else if (is_nwl(lexer->lookahead)) {
-                if (scanner->cur_col - 1 < ind) {
-                    break;
+                if (scanner->cur_col - 1 > ind) {
+                    ind = scanner->cur_col - 1;
                 }
-                ind = scanner->cur_col - 1;
                 adv_nwl(scanner, lexer);
             } else {
                 if (scanner->cur_col - 1 > ind) {
