@@ -2,13 +2,13 @@
 
 // @ts-nocheck
 
-const { writeFileSync } = require("fs");
-const { readFile } = require("fs/promises");
-const { join } = require("path");
+import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const schema = process.argv[2] ?? "core";
 
-readFile(join(__dirname, schema, "src", "parser.c"), "utf8").then(input => {
+readFile(join(import.meta.dirname, schema, "src", "parser.c"), "utf8").then(input => {
   const cases = extractCases(input);
   const enums = ["RS_STR"];
   const content = "switch (sch_stt) " + block([
@@ -43,7 +43,7 @@ readFile(join(__dirname, schema, "src", "parser.c"), "utf8").then(input => {
   ]);
   const has_timestamp = enums.includes("RS_TIMESTAMP") ? 1 : 0;
   writeFileSync(
-    join(__dirname, "..", "src", `schema.${schema}.c`),
+    join(import.meta.dirname, "..", "src", `schema.${schema}.c`),
     [
       "#include <stdint.h>",
       "#include <stdlib.h>",
