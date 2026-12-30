@@ -18927,8 +18927,8 @@ TS_PUBLIC const TSLanguage *tree_sitter_yaml(void) {
     .max_reserved_word_set_size = 0,
     .metadata = {
       .major_version = 0,
-      .minor_version = 7,
-      .patch_version = 2,
+      .minor_version = 8,
+      .patch_version = 0,
     },
   };
   return &language;
